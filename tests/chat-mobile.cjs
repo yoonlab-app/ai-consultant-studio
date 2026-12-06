@@ -53,9 +53,22 @@ async function main() {
   const calls = { openai: [], gemini: [] };
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
   let aiDelay = 1200;
+  // 같은 엔진 멤버 둘을 한 번에 부를 때는 [role]별 JSON으로 답한다(묶음 호출 경로).
+  const BATCH_TEXTS = {
+    risk: '핵심은 예산입니다. 300만원부터 정하고 나머지를 나누세요.',
+    editor: '핵심은 예산입니다. 문장을 짧게 다듬어 예산부터 앞에 놓았습니다.'
+  };
   await context.route('https://api.openai.com/**', async route => {
-    calls.openai.push(JSON.parse(route.request().postData() || '{}'));
+    const body = JSON.parse(route.request().postData() || '{}');
+    calls.openai.push(body);
     await new Promise(r => setTimeout(r, aiDelay)); // 4명이 동시에 뜨는지 재려고 일부러 늦춘다
+    const sys = String((body.messages && body.messages[0] && body.messages[0].content) || '');
+    if (sys.includes('"replies"')) {
+      const roles = Object.keys(BATCH_TEXTS).filter(id => sys.includes('"' + id + '"'));
+      const answer = JSON.stringify({ replies: roles.map(id => ({ role: id, text: BATCH_TEXTS[id] })) });
+      await route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse(answer) });
+      return;
+    }
     await route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse('핵심은 예산입니다. 먼저 300만원부터 정하고 나머지를 나누세요.') });
   });
   await context.route('https://generativelanguage.googleapis.com/**', async route => {
@@ -182,7 +195,11 @@ async function main() {
 
   // 3-2) 키보드·툴바로 보이는 높이가 바뀌었다 돌아와도 헤더는 맨 위, 입력창은 바닥에 붙는다
   await page.setViewportSize({ width: 390, height: 520 });
-  await page.waitForTimeout(200);
+  // 헤드리스 브라우저는 뷰포트를 바꾸고도 resize 이벤트를 늦게 보내거나 건너뛰기도 한다.
+  // 실제 브라우저처럼 한 번 알려 주고, 화면 높이가 맞을 때까지 기다린다.
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  await page.waitForFunction(() => Math.round(document.querySelector('.gc-composer').getBoundingClientRect().bottom) === window.innerHeight, null, { timeout: 2000 }).catch(() => {});
+  await page.waitForTimeout(100);
   const smallView = await page.evaluate(() => ({
     header: Math.round(document.querySelector('.gc-header').getBoundingClientRect().top),
     composer: Math.round(document.querySelector('.gc-composer').getBoundingClientRect().bottom),
@@ -193,7 +210,9 @@ async function main() {
   assert.ok(Math.abs(smallView.composer - smallView.h) <= 1, '입력창이 바닥에서 떨어짐: ' + smallView.composer + '/' + smallView.h);
   assert.equal(smallView.appH, smallView.h + 'px');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(200);
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  await page.waitForFunction(() => Math.round(document.querySelector('.gc-composer').getBoundingClientRect().bottom) === window.innerHeight, null, { timeout: 2000 }).catch(() => {});
+  await page.waitForTimeout(100);
   const backView = await page.evaluate(() => ({
     header: Math.round(document.querySelector('.gc-header').getBoundingClientRect().top),
     composer: Math.round(document.querySelector('.gc-composer').getBoundingClientRect().bottom)
@@ -227,7 +246,7 @@ async function main() {
   assert.ok(chipsReload.some(t => t.includes('리스크 검토') && t.includes('OpenAI')), JSON.stringify(chipsReload));
   ok('새로 고쳐도 바꾼 AI 가 그대로 남는다');
 
-  // 5) 보내면 참여 AI 가 한 명씩이 아니라 동시에 호출된다
+  // 5) 보내면 같은 엔진(OpenAI) 멤버 둘은 한 번의 호출로 함께 답한다
   const before = calls.openai.length;
   const started = Date.now();
   await page.fill('#chatInput', '예산 300만원으로 캠페인 기획안을 다듬어 줘');
@@ -236,19 +255,24 @@ async function main() {
   const during = calls.openai.length - before;
   await page.waitForFunction(() => !document.querySelector('#btnChatStop:not(.gc-hidden)'), null, { timeout: 20000 });
   const elapsed = Date.now() - started;
-  assert.ok(during >= 2, '동시에 뜬 호출 ' + during);
-  assert.ok(elapsed < 1900 * 2, elapsed + 'ms'); // 한 명씩이면 1.2초 x 인원수
+  assert.equal(during, 1, '같은 엔진 둘인데 호출이 ' + during + '건 나갔습니다');
+  assert.equal(calls.openai.length - before, 1, '묶음 호출 뒤 개별 호출이 더 나갔습니다');
+  assert.ok(elapsed < 1900 * 2, elapsed + 'ms'); // 한 명씩 1.2초씩이면 2.4초 넘게 걸린다
   const aiBubbles = await page.$$eval('.gc-col', els => els.filter(e => e.querySelector('.gc-engine')).length);
   assert.ok(aiBubbles >= 3, '답변 수 ' + aiBubbles);
-  ok('여러 AI 를 동시에 호출한다', during + '건 동시, 총 ' + elapsed + 'ms');
+  const roundTexts = await page.$$eval('.gc-row:not(.gc-row-me) .gc-bubble', els => els.map(e => e.textContent.trim()));
+  assert.ok(roundTexts.includes(BATCH_TEXTS.risk), JSON.stringify(roundTexts));
+  assert.ok(roundTexts.includes(BATCH_TEXTS.editor), JSON.stringify(roundTexts));
+  ok('같은 엔진 멤버 둘을 한 번의 호출로 답한다', during + '건 호출, 총 ' + elapsed + 'ms, 말풍선 ' + aiBubbles + '개');
 
   // 6) 짧게 답하라고 시켰는지(프롬프트·max_tokens)
   const first = calls.openai[before];
   const body = JSON.stringify(first);
   assert.match(body, /2~3문장/);
+  // 묶음 호출은 멤버 수 * 450 이상으로 잡아 문장이 중간에 잘리지 않게 한다.
   const tokens = Number(first.max_completion_tokens || first.max_tokens);
-  assert.ok(tokens > 0 && tokens <= 800, String(tokens));
-  ok('짧은 답변 지시와 작은 max_tokens', 'max_tokens ' + tokens);
+  assert.ok(tokens >= 900, String(tokens));
+  ok('짧은 답변 지시와 충분한 max_tokens', 'max_tokens ' + tokens);
 
   // 6-1) 이름·아이콘·PWA 메타가 브레인톡으로 바뀌었다
   const brand = await page.evaluate(() => {

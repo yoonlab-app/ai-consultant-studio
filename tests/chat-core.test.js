@@ -180,6 +180,147 @@ test('숫자 범위의 대시는 물결표로 바꾼다', () => {
   assert.equal(G.tidy('예산은 정했다 — 300만 원이다.'), '예산은 정했다, 300만 원이다.');
 });
 
+// ---------------------------------------------------------------------------
+// 같은 엔진 묶음(배치) 호출
+// ---------------------------------------------------------------------------
+const fourGemini = [
+  { roleId: 'strategy', providerId: 'gemini', model: '' },
+  { roleId: 'risk', providerId: 'gemini', model: '' },
+  { roleId: 'editor', providerId: 'gemini', model: '' },
+  { roleId: 'pm', providerId: 'gemini', model: '' }
+];
+
+test('같은 엔진 멤버 2명 이상은 한 그룹으로 묶는다', () => {
+  const groups = G.planRoundGroups(fourGemini);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].mode, 'batch');
+  assert.equal(groups[0].providerId, 'gemini');
+  assert.deepEqual(groups[0].members.map(m => m.roleId), ['strategy', 'risk', 'editor', 'pm']);
+  // 묶음 출력은 멤버 수 * 450 이상
+  assert.ok(groups[0].maxTokens >= 4 * 450, String(groups[0].maxTokens));
+});
+
+test('엔진이 섞이면 엔진별로 묶고, 혼자인 엔진은 단일 호출로 둔다', () => {
+  const groups = G.planRoundGroups([
+    { roleId: 'strategy', providerId: 'gemini' },
+    { roleId: 'risk', providerId: 'gemini' },
+    { roleId: 'editor', providerId: 'openai' },
+    { roleId: 'pm', providerId: 'gemini' }
+  ]);
+  assert.equal(groups.length, 2);
+  const gemini = groups.find(g => g.providerId === 'gemini');
+  const openai = groups.find(g => g.providerId === 'openai');
+  assert.equal(gemini.mode, 'batch');
+  assert.equal(gemini.members.length, 3);
+  assert.equal(openai.mode, 'single');
+});
+
+test('같은 엔진이라도 모델이 다르면 따로 묶는다', () => {
+  const groups = G.planRoundGroups([
+    { roleId: 'strategy', providerId: 'gemini', model: 'gemini-3.8-flash' },
+    { roleId: 'risk', providerId: 'gemini', model: 'gemini-3.5-flash-lite' }
+  ]);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups.map(g => g.mode), ['single', 'single']);
+});
+
+test('한 명뿐이면 기존 단일 호출 그대로다', () => {
+  const groups = G.planRoundGroups([{ roleId: 'pm', providerId: 'gemini' }]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].mode, 'single');
+  assert.equal(groups[0].maxTokens, G.SINGLE_MAX_TOKENS);
+  assert.ok(G.SINGLE_MAX_TOKENS >= 700);
+  // 단일 호출은 지금까지 쓰던 차례 요청문을 그대로 쓴다.
+  const prompt = G.buildRoundPrompt({ member: groups[0].members[0], topic: '주제' });
+  assert.match(prompt, /실행 PM/);
+});
+
+test('묶음 시스템 프롬프트는 참가자마다 역할과 JSON 출력 형식을 넣는다', () => {
+  const sys = G.buildBatchSystemPrompt(fourGemini);
+  for (const m of fourGemini) {
+    assert.ok(sys.includes(G.ROLES[m.roleId].name), m.roleId);
+    assert.ok(sys.includes('"' + m.roleId + '"'), m.roleId);
+  }
+  assert.match(sys, /replies/);
+  assert.match(sys, /JSON/);
+  assert.match(sys, /2~3문장/);
+});
+
+test('묶음 요청문은 주제·대화·참가자 전원을 담는다', () => {
+  const prompt = G.buildBatchPrompt({
+    members: fourGemini.slice(0, 3),
+    topic: '게임 소개 문구',
+    messages: [{ role: 'user', text: '게임 소개 문구 써 줘' }]
+  });
+  assert.match(prompt, /게임 소개 문구/);
+  assert.match(prompt, /나: 게임 소개 문구 써 줘/);
+  assert.match(prompt, /전략팀장/);
+  assert.match(prompt, /리스크 검토/);
+  assert.match(prompt, /문장 에디터/);
+  assert.match(prompt, /3명/);
+  assert.match(prompt, /JSON/);
+});
+
+test('묶음 응답 JSON을 멤버별로 나눈다', () => {
+  const raw = '```json\n{"replies":[{"role":"strategy","text":"먼저 타깃을 정하세요."},' +
+    '{"role":"risk","text":"유저 이탈을 먼저 봐야 합니다."},' +
+    '{"role":"editor","text":"문장을 짧게 다듬었습니다."},' +
+    '{"role":"pm","text":"오늘 문구 두 개를 쓰세요."}]}\n```';
+  const out = G.parseBatchReplies(raw, fourGemini);
+  assert.equal(out.format, 'json');
+  assert.deepEqual(out.missing, []);
+  assert.deepEqual(out.replies.map(r => r.roleId), ['strategy', 'risk', 'editor', 'pm']);
+  assert.equal(out.texts.risk, '유저 이탈을 먼저 봐야 합니다.');
+  assert.equal(out.replies[3].text, '오늘 문구 두 개를 쓰세요.');
+});
+
+test('역할 이름이나 id로 키를 둔 JSON도 읽는다', () => {
+  const byName = G.parseBatchReplies('{"전략팀장":"방향을 먼저 잡죠.","리스크 검토":"예산이 샙니다."}', fourGemini.slice(0, 2));
+  assert.deepEqual(byName.missing, []);
+  assert.equal(byName.texts.strategy, '방향을 먼저 잡죠.');
+  assert.equal(byName.texts.risk, '예산이 샙니다.');
+  const byId = G.parseBatchReplies('[{"roleId":"pm","content":"내일까지 정리합니다."}]', fourGemini);
+  assert.equal(byId.texts.pm, '내일까지 정리합니다.');
+  assert.deepEqual(byId.missing, ['strategy', 'risk', 'editor']);
+});
+
+test('JSON 대신 [역할] 구분 태그로 와도 읽는다', () => {
+  const raw = '[전략팀장]\n먼저 타깃을 정하세요.\n\n[리스크 검토]\n이탈 위험이 큽니다.\n\n### 문장 에디터\n문장을 짧게 고쳤습니다.\n\n실행 PM: 오늘 두 개만 쓰세요.';
+  const out = G.parseBatchReplies(raw, fourGemini);
+  assert.equal(out.format, 'tag');
+  assert.deepEqual(out.missing, []);
+  assert.equal(out.texts.strategy, '먼저 타깃을 정하세요.');
+  assert.equal(out.texts.editor, '문장을 짧게 고쳤습니다.');
+  assert.equal(out.texts.pm, '오늘 두 개만 쓰세요.');
+});
+
+test('묶음 응답에서 빠진 멤버는 missing으로 알려 개별 폴백하게 한다', () => {
+  const raw = '{"replies":[{"role":"strategy","text":"방향은 이쪽입니다."},{"role":"pm","text":"할 일은 두 개입니다."}]}';
+  const out = G.parseBatchReplies(raw, fourGemini);
+  assert.deepEqual(out.replies.map(r => r.roleId), ['strategy', 'pm']);
+  assert.deepEqual(out.missing, ['risk', 'editor']);
+  // 빈 답도 빠진 것으로 본다.
+  const blank = G.parseBatchReplies('{"replies":[{"role":"strategy","text":"   "}]}', fourGemini.slice(0, 2));
+  assert.deepEqual(blank.missing, ['strategy', 'risk']);
+});
+
+test('중간에 잘린 JSON은 완성된 답만 건져 낸다', () => {
+  const raw = '{"replies":[{"role":"strategy","text":"먼저 타깃을 정하세요."},{"role":"risk","text":"이탈 위험을 먼저'; 
+  const out = G.parseBatchReplies(raw, fourGemini);
+  assert.equal(out.texts.strategy, '먼저 타깃을 정하세요.');
+  assert.ok(out.missing.includes('risk'));
+});
+
+test('알아볼 수 없는 응답은 전원 missing으로 돌려 개별 호출로 메운다', () => {
+  const out = G.parseBatchReplies('그냥 한 줄로 답했습니다.', fourGemini.slice(0, 2));
+  assert.equal(out.format, 'none');
+  assert.deepEqual(out.missing, ['strategy', 'risk']);
+});
+
+test('말풍선 시차는 150~250ms 안이다', () => {
+  assert.ok(G.BATCH_BUBBLE_DELAY_MS >= 150 && G.BATCH_BUBBLE_DELAY_MS <= 250, String(G.BATCH_BUBBLE_DELAY_MS));
+});
+
 test('역할 이름으로 시작하는 다른 낱말은 멘션으로 잡지 않는다', () => {
   const r = G.parseMentions('@글로벌 진출 어때?', members);
   assert.deepEqual(r.roleIds, []);
