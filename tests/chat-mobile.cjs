@@ -51,13 +51,14 @@ async function main() {
   });
   await context.route('https://cdn.jsdelivr.net/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
 
-  const calls = { openai: [] };
+  const calls = { openai: [], gemini: [] };
   await context.route('https://api.openai.com/**', async route => {
     calls.openai.push(JSON.parse(route.request().postData() || '{}'));
     await new Promise(r => setTimeout(r, 1200)); // 4명이 동시에 뜨는지 재려고 일부러 늦춘다
     await route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse('핵심은 예산입니다. 먼저 300만원부터 정하고 나머지를 나누세요.') });
   });
   await context.route('https://generativelanguage.googleapis.com/**', async route => {
+    calls.gemini.push(route.request().url());
     await new Promise(r => setTimeout(r, 1200));
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { parts: [{ text: '지표부터 정하세요. 확인할 숫자가 없으면 판단이 흔들립니다.' }] }, finishReason: 'STOP' }] }) });
   });
@@ -69,12 +70,20 @@ async function main() {
     localStorage.setItem('__seeded', '1');
     localStorage.setItem('ai_consultant_studio_api_v4', JSON.stringify(settings));
   }, API_SETTINGS);
+  // 타임아웃을 실제 25초만큼 기다리지 않도록 짧게 잡는다(가짜 응답 1.2초보다 길게).
+  await context.addInitScript(() => { window.__AI_REPLY_TIMEOUT_MS = 2500; });
 
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   // 동기화 서버는 401로 흉내 내므로(로그인 전 상태) 그 401 소음은 뺀다.
-  page.on('console', m => { if (m.type() === 'error' && !/401 \(Unauthorized\)/.test(m.text())) errors.push(m.text()); });
+  page.on('console', m => {
+    if (m.type() !== 'error') return;
+    if (/401 \(Unauthorized\)/.test(m.text())) return;
+    // 일부로 404를 돌려주는 검증(모델 없음)에서 생기는 브라우저 안내는 뺀다.
+    if (/404 \(Not Found\)/.test(m.text())) return;
+    errors.push(m.text());
+  });
   await page.goto(base, { waitUntil: 'load' });
   await page.waitForSelector('.gc-composer');
 
@@ -148,7 +157,68 @@ async function main() {
   assert.ok(tokens > 0 && tokens <= 800, String(tokens));
   ok('짧은 답변 지시와 작은 max_tokens', 'max_tokens ' + tokens);
 
-  // 7) 키가 하나도 없을 때: 보내면 설정 창이 열리고, 인원 수는 그대로 맞는다
+  // 7) 입력창: 플레이스홀더가 한 줄에 들어가고, 모바일에서는 안내줄을 숨긴다
+  const inputInfo = await page.evaluate(() => {
+    const el = document.querySelector('#chatInput');
+    const cs = getComputedStyle(el);
+    const c = document.createElement('canvas').getContext('2d');
+    c.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+    const padT = parseFloat(cs.paddingTop), padB = parseFloat(cs.paddingBottom);
+    const lh = parseFloat(cs.lineHeight);
+    return {
+      placeholder: el.placeholder,
+      textW: Math.round(c.measureText(el.placeholder).width),
+      avail: Math.round(el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)),
+      padT, padB, lh,
+      lines: Math.round((el.scrollHeight - padT - padB) / lh),
+      height: Math.round(el.getBoundingClientRect().height)
+    };
+  });
+  assert.ok(inputInfo.textW <= inputInfo.avail, '플레이스홀더가 넘칩니다: ' + JSON.stringify(inputInfo));
+  assert.equal(inputInfo.lines, 1, '플레이스홀더가 여러 줄: ' + JSON.stringify(inputInfo));
+  assert.equal(inputInfo.padT, inputInfo.padB, '위아래 패딩이 다릅니다: ' + JSON.stringify(inputInfo));
+  const hintDisplay = await page.evaluate(() => getComputedStyle(document.querySelector('.gc-hint')).display);
+  assert.equal(hintDisplay, 'none');
+  ok('모바일 입력창이 한 줄로 정렬된다', inputInfo.textW + 'px / ' + inputInfo.avail + 'px, 높이 ' + inputInfo.height);
+
+  // 8) 모델이 없어 404가 나도 •••로 남지 않고 이유를 보여 준다
+  await context.route('https://generativelanguage.googleapis.com/**', async route => {
+    await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: { code: 404, message: 'models/gemini-2.5-pro is not found for API version v1beta' } }) });
+  });
+  await page.fill('#chatInput', '없는 모델로 부르면?');
+  await page.click('#btnChatSend');
+  await page.waitForFunction(() => !document.querySelector('#btnChatStop:not(.gc-hidden)'), null, { timeout: 15000 });
+  await page.waitForTimeout(300);
+  const after404 = await page.evaluate(() => ({
+    dots: document.querySelectorAll('.gc-dots').length,
+    status: (document.querySelector('#chatStatus').textContent || '').trim(),
+    texts: Array.from(document.querySelectorAll('.gc-bubble')).map(e => e.textContent.trim())
+  }));
+  assert.equal(after404.dots, 0, '•••가 남았습니다');
+  assert.equal(after404.status, '', '대기 카운터가 남았습니다: ' + after404.status);
+  assert.ok(after404.texts.some(t => /모델 오류|404|응답을 받지 못했습니다/.test(t)), JSON.stringify(after404.texts));
+  ok('404가 나도 말풍선에 이유가 남고 •••가 사라진다');
+
+  // 9) 응답이 영영 오지 않아도 기다리다 멈추고 이유를 보여 준다(타임아웃)
+  await context.route('https://generativelanguage.googleapis.com/**', async route => {
+    await new Promise(r => { const t = setTimeout(r, 6000); if (t.unref) t.unref(); });
+    await route.abort().catch(() => {});
+  });
+  await page.fill('#chatInput', '응답이 멈추면?');
+  await page.click('#btnChatSend');
+  await page.waitForFunction(() => !document.querySelector('#btnChatStop:not(.gc-hidden)'), null, { timeout: 15000 });
+  await page.waitForTimeout(300);
+  const afterHang = await page.evaluate(() => ({
+    dots: document.querySelectorAll('.gc-dots').length,
+    status: (document.querySelector('#chatStatus').textContent || '').trim(),
+    texts: Array.from(document.querySelectorAll('.gc-bubble')).map(e => e.textContent.trim())
+  }));
+  assert.equal(afterHang.dots, 0, '•••가 남았습니다');
+  assert.equal(afterHang.status, '', '대기 카운터가 남았습니다: ' + afterHang.status);
+  assert.ok(afterHang.texts.some(t => /기다리기를 멈췄습니다|응답을 받지 못했습니다/.test(t)), JSON.stringify(afterHang.texts));
+  ok('응답이 멈춰도 •••로 남지 않고 타임아웃 안내가 나온다');
+
+  // 10) 키가 하나도 없을 때: 보내면 설정 창이 열리고, 인원 수는 그대로 맞는다
   await page.evaluate(() => {
     const s = JSON.parse(localStorage.getItem('ai_consultant_studio_api_v4') || '{}');
     Object.keys(s.providers || {}).forEach(k => { s.providers[k].apiKey = ''; });
