@@ -208,6 +208,288 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 3-2. 같은 엔진 묶음(배치) 호출
+  //    같은 엔진(모델까지 같음)을 쓰는 멤버가 2명 이상이면 API를 멤버 수만큼 쏘지 않고
+  //    한 번만 불러, 한 응답에서 각자의 답을 나눠 받습니다.
+  //    응답은 JSON을 우선 쓰고, JSON이 깨지면 [역할] 구분 태그로 한 번 더 읽습니다.
+  // ---------------------------------------------------------------------------
+  var BATCH_MIN_MEMBERS = 2;          // 이 수 이상이면 묶음 호출
+  var SINGLE_MAX_TOKENS = 700;        // 개별 호출에서 문장이 중간에 잘리지 않을 크기
+  var BATCH_TOKENS_PER_MEMBER = 450;  // 묶음 호출은 멤버 수 * 450 이상
+  var BATCH_BUBBLE_DELAY_MS = 180;    // 묶음 답을 말풍선에 띄우는 시차(150~250ms)
+
+  // 같은 엔진으로 묶는 기준: 엔진 + 모델(모델을 비워 두면 엔진 기본 모델)
+  function engineKey(member) {
+    var providerId = String((member && member.providerId) || 'gemini').trim().toLowerCase();
+    var model = String((member && member.model) || '').trim().toLowerCase();
+    return providerId + '|' + model;
+  }
+
+  function roundMaxTokens(count) {
+    return count >= BATCH_MIN_MEMBERS
+      ? Math.max(1000, count * BATCH_TOKENS_PER_MEMBER)
+      : SINGLE_MAX_TOKENS;
+  }
+
+  // 이번 차례에 누가 어떤 엔진으로 묶여 나가는지 계획합니다.
+  // mode: 'batch'(한 번에) / 'single'(기존처럼 혼자 호출)
+  function planRoundGroups(members) {
+    var list = Array.isArray(members) ? members : [];
+    var groups = [];
+    var byKey = {};
+    list.forEach(function (member) {
+      if (!member || !ROLES[member.roleId]) return;
+      var key = engineKey(member);
+      var group = byKey[key];
+      if (!group) {
+        group = {
+          key: key,
+          providerId: String(member.providerId || 'gemini').trim().toLowerCase(),
+          model: String(member.model || '').trim(),
+          members: []
+        };
+        byKey[key] = group;
+        groups.push(group);
+      }
+      group.members.push(member);
+    });
+    groups.forEach(function (group) {
+      group.mode = group.members.length >= BATCH_MIN_MEMBERS ? 'batch' : 'single';
+      group.maxTokens = roundMaxTokens(group.members.length);
+    });
+    return groups;
+  }
+
+  function batchSystemPrompt(members) {
+    var list = (Array.isArray(members) ? members : []).map(function (m) {
+      return ROLES[m && m.roleId];
+    }).filter(Boolean);
+    var lines = [
+      '너는 한국어 AI 단톡방 ' + BRAND.name + '에서 서로 다른 참가자 ' + list.length + '명의 답을 한 번에 쓰는 담당자다.',
+      '방에는 사용자와 다른 AI 참가자가 함께 있다. 참가자마다 맡은 관점이 다르니, 한 사람처럼 같은 말을 반복하지 말고 각자의 관점에서 서로 다른 답을 쓴다.',
+      ''
+    ];
+    list.forEach(function (role, i) {
+      lines.push('[' + (i + 1) + '] ' + role.name + ' (' + role.id + ')');
+      lines.push(role.persona);
+      lines.push('');
+    });
+    lines.push(SPEAK_RULES);
+    lines.push('');
+    lines.push('[출력 형식]');
+    lines.push('- 아래 JSON 하나만 쓴다. 설명, 인사, 코드블록 표시(```)를 붙이지 않는다.');
+    lines.push('- 참가자 ' + list.length + '명을 모두 넣는다. 어떤 참가자의 답도 빼거나 대신 말하지 않는다.');
+    lines.push('- text 안에는 말할 내용만 쓴다. 줄바꿈이 필요하면 \\n을 쓴다.');
+    lines.push('{"replies":[' + list.map(function (role) {
+      return '{"role":"' + role.id + '","text":"' + role.name + '의 답"}';
+    }).join(',') + ']}');
+    return lines.join('\n');
+  }
+
+  // 묶음 요청문. 차례별 요청문과 같은 재료(주제·답장·대화)를 쓰되,
+  // "한 사람 몫"이 아니라 "이번 차례 참가자 전원 몫"을 JSON으로 받습니다.
+  function buildBatchPrompt(opts) {
+    var o = opts || {};
+    var list = (Array.isArray(o.members) ? o.members : []).map(function (m) {
+      return ROLES[m && m.roleId];
+    }).filter(Boolean);
+    var topic = String(o.topic || '').trim();
+    var transcript = transcriptText(o.messages || [], { maxChars: o.maxChars || 6000 });
+    var replyLine = buildReplyLine(o.reply, 300);
+    var parts = [];
+    if (topic) parts.push('[사용자가 올린 주제]\n' + clip(topic, 4000));
+    if (replyLine) parts.push(replyLine);
+    if (transcript) parts.push('[지금까지 오간 말]\n' + transcript);
+    parts.push('[지금 할 일]\n' +
+      '이번 차례는 ' + list.map(function (role) { return '"' + role.name + '"(' + role.id + ')'; }).join(', ') + ' ' + list.length + '명이다. ' +
+      '같은 방의 다른 AI들도 지금 각자 답을 쓰고 있다. ' +
+      (transcript
+        ? '위에 오간 말에서 짚을 게 있으면 각자 한 줄만 짚고, '
+        : '아직 아무 말도 없었으니, ') +
+      '각자의 관점에서 새 내용을 2~3문장 150자 안팎으로 쓴다. 서로 같은 말을 베끼지 않는다.' +
+      (replyLine ? ' 사용자가 위 [답장 대상] 말에 답장을 달았으니, 그 말의 내용을 이어받아 답한다.' : '') +
+      '\n답은 [출력 형식]의 JSON 하나로만 쓴다. ' + list.length + '명을 빠짐없이 넣고, 설명이나 머리말은 붙이지 않는다.');
+    return parts.join('\n\n');
+  }
+
+  // ---- 응답 읽기 -------------------------------------------------------------
+  function roleAliasIndex() {
+    var map = {};
+    ROLE_ORDER.forEach(function (id) {
+      var role = ROLES[id];
+      [id, role.name, role.tag].concat(role.aliases || []).forEach(function (alias) {
+        var k = String(alias || '').replace(/\s+/g, '').toLowerCase();
+        if (k && !map[k]) map[k] = id;
+      });
+    });
+    return map;
+  }
+  var ROLE_ALIAS_INDEX = roleAliasIndex();
+
+  // "role: risk", "[전략팀장]", "리스크 검토님" 같은 표기를 역할 id로 바꿉니다.
+  function resolveRoleId(hint) {
+    var k = String(hint == null ? '' : hint)
+      .replace(/^\s*(?:role|roleid|역할)\s*[:=]\s*/i, '')
+      .replace(/^[\s\[\(\{\d\.\)\-*_`#'"]+/, '')
+      .replace(/[\s\]\)\}\.\-*_`#'":：,]+$/, '')
+      .replace(/\s+/g, '')
+      .replace(/님$/, '')
+      .toLowerCase();
+    return ROLE_ALIAS_INDEX[k] || '';
+  }
+
+  function cleanReplyText(value) {
+    var t = String(value == null ? '' : value).replace(/\r\n/g, '\n').trim();
+    t = t.replace(/^["'“”‘’]+/, '').replace(/["'“”‘’]+$/, '').trim();
+    return t;
+  }
+
+  function stripCodeFence(raw) {
+    return String(raw == null ? '' : raw)
+      .replace(/```[a-zA-Z]*\s*/g, '')
+      .replace(/```/g, '');
+  }
+
+  function extractJsonBlob(raw) {
+    var t = stripCodeFence(raw);
+    // 배열([...])과 객체({...}) 중 먼저 시작하는 쪽을 잡는다. 배열을 객체로 잘라 읽지 않기 위해서다.
+    var arrStart = t.indexOf('[');
+    var objStart = t.indexOf('{');
+    var start = arrStart;
+    var end = t.lastIndexOf(']');
+    if (objStart !== -1 && (arrStart === -1 || objStart < arrStart)) {
+      start = objStart;
+      end = t.lastIndexOf('}');
+    }
+    if (start === -1 || end <= start) return null;
+    var blob = t.slice(start, end + 1);
+    try { return JSON.parse(blob); } catch (e) {}
+    // 스마트 따옴표, 뒤에 남은 쉼표 같은 흔한 흠집을 고쳐 한 번 더.
+    var fixed = blob.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/,\s*([\]}])/g, '$1');
+    try { return JSON.parse(fixed); } catch (e) { return null; }
+  }
+
+  function collectJsonEntries(data) {
+    if (!data || typeof data !== 'object') return [];
+    if (Array.isArray(data)) {
+      return data.filter(function (x) { return x && typeof x === 'object'; }).map(function (x) {
+        return {
+          role: x.role || x.roleId || x.id || x.member || x.name || x.speaker || '',
+          text: x.text || x.content || x.answer || x.message || x.reply || ''
+        };
+      });
+    }
+    var nested = data.replies || data.answers || data.responses || data.messages;
+    if (nested && typeof nested === 'object') return collectJsonEntries(nested);
+    // 참가자 한 명만 담은 객체({"roleId":"pm","text":"..."})도 답 하나로 읽는다.
+    if (data.role || data.roleId || data.speaker) {
+      return [{
+        role: data.role || data.roleId || data.speaker,
+        text: data.text || data.content || data.answer || data.message || data.reply || ''
+      }];
+    }
+    return Object.keys(data).map(function (key) {
+      var value = data[key];
+      if (typeof value === 'string') return { role: key, text: value };
+      if (Array.isArray(value)) return { role: key, text: value.filter(function (v) { return typeof v === 'string'; }).join('\n') };
+      if (value && typeof value === 'object') {
+        return { role: key, text: value.text || value.content || value.answer || value.message || '' };
+      }
+      return { role: key, text: '' };
+    });
+  }
+
+  // JSON이 출력 제한으로 잘렸을 때, 완성된 {"role":..,"text":..} 짝만 건져 냅니다.
+  function salvageJsonPairs(raw) {
+    var t = stripCodeFence(raw);
+    var re = /"role"\s*:\s*"([^"]{1,30})"\s*,\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+    var out = [];
+    var m;
+    while ((m = re.exec(t)) !== null) {
+      out.push({
+        role: m[1],
+        text: m[2].replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\t/g, ' ')
+      });
+    }
+    return out;
+  }
+
+  // [전략팀장] ... / [role: risk] ... / ### 실행 PM / 실행 PM: ... 같은 구분 태그
+  function parseTagLine(line) {
+    var t = String(line || '')
+      .replace(/^\s*#{1,6}\s*/, '')
+      .replace(/\*\*/g, '')
+      .replace(/^\s*\d+[\.\)]\s*/, '')
+      .trim();
+    if (!t) return null;
+    var patterns = [
+      /^[\[\(]\s*(?:role\s*[:=]\s*)?([^\]\)]{1,20})\s*[\]\)]\s*[:：\-]?\s*(.*)$/,
+      /^(?:role|roleid|역할)\s*[:=]\s*([0-9A-Za-z가-힣_]{1,20})\s*(?:[:：]\s*(.*))?$/i,
+      /^([0-9A-Za-z가-힣 _]{1,20}?)\s*[:：]\s*(.*)$/
+    ];
+    for (var i = 0; i < patterns.length; i++) {
+      var m = t.match(patterns[i]);
+      if (!m) continue;
+      var roleId = resolveRoleId(m[1]);
+      if (roleId) return { roleId: roleId, rest: cleanReplyText(m[2]) };
+    }
+    var only = resolveRoleId(t);
+    if (only) return { roleId: only, rest: '' };
+    return null;
+  }
+
+  function tagSections(raw) {
+    var lines = stripCodeFence(raw).split(/\r?\n/);
+    var sections = [];
+    var current = null;
+    lines.forEach(function (line) {
+      var head = parseTagLine(line);
+      if (head) {
+        current = { role: head.roleId, lines: head.rest ? [head.rest] : [] };
+        sections.push(current);
+        return;
+      }
+      if (current) current.lines.push(line);
+    });
+    return sections.map(function (section) {
+      return { role: section.role, text: cleanReplyText(section.lines.join('\n')) };
+    }).filter(function (entry) { return entry.text; });
+  }
+
+  // 묶음 응답 → { replies: [{roleId, text}], texts, missing, format }
+  // members 순서대로 replies를 채우고, 답이 없거나 빈 멤버는 missing에 남깁니다(부른 쪽이 개별 호출로 메움).
+  function parseBatchReplies(raw, members) {
+    var list = (Array.isArray(members) ? members : []).filter(function (m) {
+      return m && ROLES[m.roleId];
+    });
+    var texts = {};
+    var parsed = extractJsonBlob(raw);
+    var entries = parsed ? collectJsonEntries(parsed) : [];
+    var format = entries.length ? 'json' : 'none';
+    if (!entries.length) entries = salvageJsonPairs(raw);
+    if (entries.length) {
+      if (format === 'none') format = 'json';
+    } else {
+      entries = tagSections(raw);
+      format = entries.length ? 'tag' : 'none';
+    }
+    entries.forEach(function (entry) {
+      var roleId = resolveRoleId(entry.role) || (ROLES[entry.role] ? entry.role : '');
+      if (!roleId) return;
+      var text = cleanReplyText(entry.text);
+      if (!text || texts[roleId]) return;
+      texts[roleId] = text;
+    });
+    var replies = [];
+    var missing = [];
+    list.forEach(function (member) {
+      if (texts[member.roleId]) replies.push({ roleId: member.roleId, text: texts[member.roleId] });
+      else missing.push(member.roleId);
+    });
+    return { replies: replies, texts: texts, missing: missing, format: format };
+  }
+
+  // ---------------------------------------------------------------------------
   // 4. 최종안 (AI 티 제거)
   // ---------------------------------------------------------------------------
   var FINAL_SYSTEM = [
@@ -372,6 +654,17 @@
     MAX_MEMBERS: MAX_MEMBERS,
     SPEAK_RULES: SPEAK_RULES,
     FINAL_SYSTEM: FINAL_SYSTEM,
+    BATCH_MIN_MEMBERS: BATCH_MIN_MEMBERS,
+    SINGLE_MAX_TOKENS: SINGLE_MAX_TOKENS,
+    BATCH_TOKENS_PER_MEMBER: BATCH_TOKENS_PER_MEMBER,
+    BATCH_BUBBLE_DELAY_MS: BATCH_BUBBLE_DELAY_MS,
+    engineKey: engineKey,
+    roundMaxTokens: roundMaxTokens,
+    planRoundGroups: planRoundGroups,
+    buildBatchSystemPrompt: batchSystemPrompt,
+    buildBatchPrompt: buildBatchPrompt,
+    parseBatchReplies: parseBatchReplies,
+    resolveRoleId: resolveRoleId,
     buildMemberSystemPrompt: buildMemberSystemPrompt,
     buildRoundPrompt: buildRoundPrompt,
     buildFinalPrompt: buildFinalPrompt,

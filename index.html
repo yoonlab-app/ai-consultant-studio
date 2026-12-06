@@ -1959,7 +1959,7 @@
       // thinking 설정을 이해하지 못하는 모델·프록시가 400을 돌려줬는지 판별
       function isThinkingConfigRejected(status, rawMessage) {
         if (![400, 422].includes(Number(status))) return false;
-        return /thinkingconfig|thinkinglevel|thinking_level|thought|effort|reasoning|output_config/i.test(String(rawMessage || ''));
+        return /thinkingconfig|thinkinglevel|thinking_level|thinkingbudget|thinking budget|thought|effort|reasoning|output_config/i.test(String(rawMessage || ''));
       }
 
       // Google 검색 그라운딩 도구를 거부하는 모델·요금제·프록시인지 판별
@@ -1975,9 +1975,16 @@
           case 'anthropic':
             return supportsTemperature(providerId, m) ? payload : { ...payload, output_config: { effort } };
           case 'gemini':
-            return /^gemini-[3-9]/.test(m)
-              ? { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: { thinkingLevel: geminiThinkingLevel(speed) } } }
-              : payload;
+            if (/^gemini-[3-9]/.test(m)) {
+              return { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: { thinkingLevel: geminiThinkingLevel(speed) } } };
+            }
+            // gemini 2.5 계열은 thinkingLevel 대신 thinkingBudget을 받습니다.
+            // 빠른 응답에서는 생각에 쓸 토큰을 최소로 줄여 첫 글자가 늦어지지 않게 합니다.
+            // (pro는 0을 거부하므로 최소 허용치 128, 모르는 모델이 400을 내면 호출부가 이 설정을 빼고 다시 보냅니다)
+            if (/^gemini-2\.5/.test(m) && speed === 'fast') {
+              return { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: { thinkingBudget: /pro/.test(m) ? 128 : 0 } } };
+            }
+            return payload;
           case 'openai':
             return /^(gpt-[5-9]|o\d)/.test(m) ? { ...payload, reasoning_effort: effort } : payload;
           case 'deepseek':
@@ -2023,8 +2030,9 @@
       const RETRY_DELAYS = [500];
 
       // 응답 대기 상한 — 이 시간 동안 글자 하나 안 오면 그만 기다리고 말풍선에 이유를 남깁니다.
+      // 같은 엔진 멤버는 한 번에 묶어 부르므로(chat-core planRoundGroups) 예전 25초는 너무 짧았습니다.
       // (테스트에서는 window.__AI_REPLY_TIMEOUT_MS 로 줄여 씁니다)
-      const REPLY_IDLE_MS = Math.max(1000, Number(globalThis.__AI_REPLY_TIMEOUT_MS) || 25000);
+      const REPLY_IDLE_MS = Math.max(1000, Number(globalThis.__AI_REPLY_TIMEOUT_MS) || 40000);
 
       function waitOrAbort(ms, signal) {
         return new Promise((resolve, reject) => {
@@ -3615,7 +3623,9 @@
       // 실제로 보이는 높이(visualViewport)를 CSS 변수로 넘겨 그 높이에 맞춘다.
       function syncChatViewportHeight() {
         const vv = window.visualViewport;
-        const h = Math.round((vv && vv.height) || window.innerHeight || 0);
+        // 툴바가 접히거나 기기 회전할 때 visualViewport가 잠시 예전 높이를 들고 있는 경우가 있습니다.
+        // 둘 중 작은 쪽을 써야 입력창이 화면 밖으로 밀리지 않습니다.
+        const h = Math.round(Math.min((vv && vv.height) || Infinity, window.innerHeight || Infinity) || 0);
         if (!h) return;
         document.documentElement.style.setProperty('--gc-app-height', h + 'px');
         lockChatDocumentScroll();
@@ -4129,8 +4139,10 @@
         await runChatRound(targets, text, reply);
       }
 
-      // 참여 AI가 한 번씩 답한다. 한 명씩 기다리면 4~5명이면 4~5배 걸리므로 동시에 보낸다(Promise.allSettled).
-      // 자리(placeholder)를 먼저 다 띄우고, 각자 응답이 오는 대로 그 자리를 스트리밍으로 채운다.
+      // 참여 AI가 한 번씩 답한다.
+      // 같은 엔진(모델까지 같음)을 쓰는 멤버가 2명 이상이면 API를 한 번만 불러 한 응답에서 각자 답을 나눠 받고(묶음 호출),
+      // 엔진이 다르면 엔진 그룹끼리 동시에 부른다. 묶음 응답에서 빠진 멤버만 개별 호출로 메운다.
+      // 자리(placeholder)는 먼저 다 띄우고, 묶음 답은 150~250ms 시차를 두고 말풍선에 찍는다.
       async function runChatRound(targets, topic, reply) {
         if (!targets || !targets.length) return;
         setChatRunning(true);
@@ -4154,7 +4166,7 @@
           if (!chatProviderReady(member.providerId)) return;
           const msg = { id: chatNextId(), role: 'ai', roleId: member.roleId, providerId: member.providerId, model: member.model || '', text: '', at: Date.now(), pending: true };
           chat.messages.push(msg);
-          jobs.push({ member: member, role: GroupChat.ROLES[member.roleId] || GroupChat.ROLES.strategy, msg: msg });
+          jobs.push({ member: member, msg: msg });
         });
         saveChat();
         renderChat();
@@ -4164,12 +4176,51 @@
           setChatRunning(false);
           return;
         }
-        setChatStatus(jobs.length + '명이 동시에 답하는 중...');
+        const jobOf = {};
+        jobs.forEach(job => { jobOf[job.member.roleId] = job; });
+        const groups = GroupChat.planRoundGroups(jobs.map(job => job.member));
+        const callCount = groups.reduce((n, group) => n + (group.mode === 'batch' ? 1 : group.members.length), 0);
+        setChatStatus(jobs.length + '명 답변을 ' + (callCount === 1 ? '한 번 호출로' : callCount + '번 호출로') + ' 받는 중...');
         let aborted = false;
         let done = 0;
-        await Promise.allSettled(jobs.map(async job => {
+        const timeoutError = () => new Error(`응답이 ${Math.round(REPLY_IDLE_MS / 1000)}초 넘게 오지 않아 기다리기를 멈췄습니다. 잠시 뒤 다시 보내 주세요.`);
+        const noteProgress = () => {
+          if (aborted) return;
+          setChatStatus(done < jobs.length ? (jobs.length - done) + '명 더 답하는 중...' : '');
+        };
+        const settle = (job, text, model) => {
+          if (model) job.msg.model = model;
+          job.msg.text = text ? GroupChat.tidy(text) : '';
+          job.msg.pending = false;
+          updateChatBubble(job.msg.id, job.msg.text);
+          done += 1;
+          noteProgress();
+          saveChat();
+        };
+        const failJob = (job, err) => {
+          // 한 명이 실패해도 다른 AI 답변은 그대로 남긴다. 중간까지 받은 말이 있으면 살린다.
+          const why = String((err && err.message) || '알 수 없는 오류');
+          const partial = String(job.msg.text || '').trim();
+          job.msg.pending = false;
+          job.msg.text = partial
+            ? GroupChat.tidy(partial) + '\n\n(응답이 중간에 끊겨 여기까지만 받았습니다.)'
+            : '응답을 받지 못했습니다. ' + why;
+          updateChatBubble(job.msg.id, job.msg.text);
+          done += 1;
+          noteProgress();
+          saveChat();
+        };
+        const stopJob = job => {
+          job.msg.pending = false;
+          job.msg.text = job.msg.text ? GroupChat.tidy(job.msg.text) : '(답변을 멈췄습니다)';
+          updateChatBubble(job.msg.id, job.msg.text);
+          aborted = true;
+          saveChat();
+        };
+
+        // 한 명만 부르는 기존 방식(묶을 사람이 없거나, 묶음에서 빠진 멤버)
+        const callSingle = async job => {
           const member = job.member;
-          const msg = job.msg;
           let watchdog = null;
           try {
             const res = await Promise.race([
@@ -4180,41 +4231,68 @@
                 messages: [{ role: 'user', content: GroupChat.buildRoundPrompt({ member: member, topic: topic, messages: history, mentioned: targets.length === 1, reply: reply || null }) }],
                 signal: signal,
                 speed: 'fast',
-                maxTokens: 600,
+                maxTokens: GroupChat.SINGLE_MAX_TOKENS,
                 onStatus: setChatStatus,
-                onDelta: full => { msg.text = full; if (msg.pending) updateChatBubble(msg.id, full); }
+                onDelta: full => { job.msg.text = full; if (job.msg.pending) updateChatBubble(job.msg.id, full); }
               }),
               // 이중 안전장치: 위 호출이 어떤 이유로도 끝나지 않으면 이 자리만 먼저 정리한다.
-              new Promise((_, reject) => {
-                watchdog = setTimeout(() => reject(new Error(`응답이 ${Math.round(REPLY_IDLE_MS / 1000)}초 넘게 오지 않아 기다리기를 멈췄습니다. 잠시 뒤 다시 보내 주세요.`)), REPLY_IDLE_MS + 5000);
-              })
+              new Promise((_, reject) => { watchdog = setTimeout(() => reject(timeoutError()), REPLY_IDLE_MS + 5000); })
             ]);
-            msg.text = GroupChat.tidy(res.text);
-            msg.model = res.model || msg.model;
-            msg.pending = false;
-            updateChatBubble(msg.id, msg.text);
+            settle(job, res.text, res.model);
           } catch (err) {
-            msg.pending = false;
-            if (err && err.name === 'AbortError') {
-              msg.text = msg.text ? GroupChat.tidy(msg.text) : '(답변을 멈췄습니다)';
-              updateChatBubble(msg.id, msg.text);
-              aborted = true;
-              return;
-            }
-            // 한 명이 실패해도 다른 AI 답변은 그대로 남긴다. 중간까지 받은 말이 있으면 살린다.
-            const why = String((err && err.message) || '알 수 없는 오류');
-            const partial = String(msg.text || '').trim();
-            msg.text = partial
-              ? GroupChat.tidy(partial) + '\n\n(응답이 중간에 끊겨 여기까지만 받았습니다.)'
-              : '응답을 받지 못했습니다. ' + why;
-            updateChatBubble(msg.id, msg.text);
+            if (err && err.name === 'AbortError') { stopJob(job); return; }
+            failJob(job, err);
           } finally {
             if (watchdog) clearTimeout(watchdog);
-            done += 1;
-            if (!aborted) setChatStatus(done < jobs.length ? (jobs.length - done) + '명 더 답하는 중...' : '');
-            saveChat();
           }
-        }));
+        };
+
+        // 같은 엔진 멤버 여러 명을 한 번에 부르고, 받은 답을 각자 말풍선에 나눠 찍는다.
+        const callBatch = async group => {
+          const list = group.members.map(member => jobOf[member.roleId]).filter(Boolean);
+          let watchdog = null;
+          let res = null;
+          try {
+            res = await Promise.race([
+              callAIProvider({
+                providerId: group.providerId,
+                model: group.model || undefined,
+                systemPrompt: GroupChat.buildBatchSystemPrompt(group.members),
+                messages: [{ role: 'user', content: GroupChat.buildBatchPrompt({ members: group.members, topic: topic, messages: history, reply: reply || null }) }],
+                signal: signal,
+                speed: 'fast',
+                maxTokens: group.maxTokens
+              }),
+              new Promise((_, reject) => { watchdog = setTimeout(() => reject(timeoutError()), REPLY_IDLE_MS + 5000); })
+            ]);
+          } catch (err) {
+            if (watchdog) clearTimeout(watchdog);
+            if (err && err.name === 'AbortError') { list.forEach(stopJob); return; }
+            // 묶음 호출이 통째로 실패하면 각자 개별 호출로 안전하게 메운다.
+            await Promise.allSettled(list.map(callSingle));
+            return;
+          }
+          if (watchdog) clearTimeout(watchdog);
+          const parsed = GroupChat.parseBatchReplies(res.text, group.members);
+          const byRole = {};
+          parsed.replies.forEach(reply => { byRole[reply.roleId] = reply.text; });
+          for (let i = 0; i < list.length; i++) {
+            const job = list[i];
+            const text = byRole[job.member.roleId];
+            if (!text) continue;
+            if (signal.aborted) { list.slice(i).forEach(stopJob); return; }
+            settle(job, text, res.model);
+            if (i < list.length - 1) await new Promise(r => setTimeout(r, GroupChat.BATCH_BUBBLE_DELAY_MS));
+          }
+          if (signal.aborted) { list.filter(job => job.msg.pending).forEach(stopJob); return; }
+          // 파싱에서 빠진 멤버만 개별 호출로 메운다.
+          const rest = list.filter(job => job.msg.pending);
+          if (rest.length) await Promise.allSettled(rest.map(callSingle));
+        };
+
+        await Promise.allSettled(groups.map(group => group.mode === 'batch'
+          ? callBatch(group)
+          : callSingle(jobOf[group.members[0].roleId])));
         // 어떤 이유로든 끝나지 않은 자리가 남으면 '•••'를 지우고 이유를 남긴다.
         let stuck = false;
         chat.messages.forEach(m => {
