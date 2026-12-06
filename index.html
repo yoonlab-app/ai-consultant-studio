@@ -131,7 +131,7 @@
     .gc-room-in::-webkit-scrollbar { display: none; }
     .gc-chip { appearance: none; border: none; cursor: pointer; font: inherit; display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px 4px 4px; border-radius: 999px; background: var(--gc-surface-2); font-size: 11.5px; font-weight: 700; color: var(--gc-sub); white-space: nowrap; }
     .gc-chip:active { transform: translateY(1px); }
-    .gc-chip-engine { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: var(--gc-surface); border: 1px solid var(--gc-line); color: var(--gc-soft); }
+    .gc-chip-engine { font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 999px; background: var(--gc-surface); border: 1px solid var(--gc-line); color: var(--gc-soft); }
     .gc-chip-engine.is-missing { color: #92400E; border-color: #FDE68A; background: #FFFBEB; }
     .dark .gc-chip-engine.is-missing { color: #FCD34D; border-color: rgba(253,230,138,.35); background: rgba(146,64,14,.18); }
     .gc-mini-av { width: 20px; height: 20px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 800; box-shadow: inset 0 1px 0 rgba(255,255,255,.8); }
@@ -3378,7 +3378,7 @@
           chip.appendChild(nm);
           const en = document.createElement('span');
           en.className = 'gc-chip-engine' + (on ? '' : ' is-missing');
-          en.textContent = chatProviderShort(m.providerId) + (on ? '' : ' 키없음');
+          en.textContent = chatProviderShort(m.providerId) + (on ? '' : ' · 키없음');
           chip.appendChild(en);
           box.appendChild(chip);
         });
