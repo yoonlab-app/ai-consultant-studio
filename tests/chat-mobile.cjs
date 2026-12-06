@@ -37,7 +37,6 @@ const API_SETTINGS = {
 };
 
 const ok = (name, extra) => console.log('ok    ' + name + (extra ? ' (' + extra + ')' : ''));
-
 async function main() {
   const server = await serve();
   const base = `http://127.0.0.1:${server.address().port}/`;
@@ -89,6 +88,50 @@ async function main() {
   await page.goto(base, { waitUntil: 'load' });
   await page.waitForSelector('.gc-composer');
 
+  // 시작하기 화면은 매번 첫 진입에 뜬다. 대화방으로 들어가는 헬퍼.
+  async function enterChat() {
+    if (await page.isVisible('#viewStart')) {
+      await page.click('#btnStart');
+      await page.waitForSelector('#viewStart', { state: 'hidden' });
+    }
+  }
+
+  // 0) 첫 진입: 시작하기 화면
+  assert.equal(await page.isVisible('#viewStart'), true, '시작하기 화면이 안 떴습니다');
+  const startInfo = await page.evaluate(() => {
+    const q = s => document.querySelector(s);
+    const cta = q('#btnStart').getBoundingClientRect();
+    return {
+      title: q('.gc-start-title').textContent.trim(),
+      sub: q('.gc-start-sub').textContent.trim(),
+      cta: q('#btnStart').textContent.trim(),
+      logo: q('.gc-start-logo').getAttribute('src'),
+      logoW: q('.gc-start-logo').naturalWidth,
+      logoH: Math.round(q('.gc-start-logo').getBoundingClientRect().height),
+      ctaH: Math.round(cta.height),
+      ctaGap: Math.round(window.innerHeight - cta.bottom),
+      alt: !q('#btnStartNew').classList.contains('gc-hidden'),
+      overflowX: document.documentElement.scrollWidth - window.innerWidth
+    };
+  });
+  assert.equal(startInfo.title, '브레인톡');
+  assert.match(startInfo.sub, /AI 팀원/);
+  assert.equal(startInfo.cta, '시작하기');
+  assert.match(startInfo.logo, /assets\/braintalk-icon-512\.png/);
+  assert.ok(startInfo.logoW > 0, '시작하기 로고 이미지를 못 불러옴');
+  assert.ok(startInfo.logoH >= 80, String(startInfo.logoH));
+  assert.ok(startInfo.ctaH >= 52, '시작하기 버튼이 작습니다 ' + startInfo.ctaH);
+  assert.ok(startInfo.ctaGap >= 16, '시작하기 버튼이 화면 바닥에 붙었습니다 ' + startInfo.ctaGap);
+  assert.equal(startInfo.alt, false, '기록이 없는데 [새 대화로 시작]이 보입니다');
+  assert.ok(startInfo.overflowX <= 0, '가로 넘침 ' + startInfo.overflowX + 'px');
+  if (SHOT_DIR) {
+    fs.mkdirSync(SHOT_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(SHOT_DIR, 'braintalk-start.png') });
+  }
+  ok('첫 진입에 시작하기 화면이 뜨고 [시작하기]가 안전 여백 안에 있다', startInfo.ctaH + 'px 높이, 바닥 여백 ' + startInfo.ctaGap + 'px');
+  await enterChat();
+  assert.equal(await page.isHidden('#viewStart'), true);
+
   // 1) 헤더와 빈 화면 뱃지의 인원 수가 같아야 한다
   const badge = (await page.textContent('#chatEmptyBadge')).trim();
   const head = (await page.textContent('#chatHeadSub')).trim();
@@ -112,6 +155,53 @@ async function main() {
   assert.match(composerPad, /(2[0-9]|[3-9][0-9])px/);
   ok('입력창·보내기 버튼이 화면 바닥에서 떨어져 있다', 'gap ' + gap + 'px, padding-bottom ' + composerPad);
 
+  // 3-1) 상단 헤더·칩 바는 문서를 밀어도 위로 올라가지 않는다(아이폰 새로고침·스크롤 버그)
+  const pinned = await page.evaluate(() => {
+    const top = s => Math.round(document.querySelector(s).getBoundingClientRect().top);
+    const before = { header: top('.gc-header'), chips: top('.gc-room') };
+    window.scrollTo(0, 600);
+    document.documentElement.scrollTop = 600;
+    document.body.scrollTop = 600;
+    document.querySelector('#chatInput').scrollIntoView({ block: 'end' });
+    return {
+      before,
+      after: { header: top('.gc-header'), chips: top('.gc-room') },
+      scrollY: Math.round(window.scrollY),
+      docScrollable: document.documentElement.scrollHeight > window.innerHeight + 1,
+      appH: getComputedStyle(document.documentElement).getPropertyValue('--gc-app-height').trim()
+    };
+  });
+  assert.equal(pinned.before.header, 0, '헤더 top ' + pinned.before.header);
+  assert.ok(pinned.before.chips > 0 && pinned.before.chips < 80, '칩 바 top ' + pinned.before.chips);
+  assert.equal(pinned.after.header, 0, '스크롤 후 헤더가 밀렸습니다: ' + pinned.after.header);
+  assert.equal(pinned.after.chips, pinned.before.chips, '스크롤 후 칩 바가 밀렸습니다');
+  assert.equal(pinned.scrollY, 0, '문서가 스크롤됐습니다');
+  assert.equal(pinned.docScrollable, false, '문서가 스크롤될 수 있습니다');
+  assert.equal(pinned.appH, '844px');
+  ok('스크롤을 밀어도 상단 헤더·칩 바가 제자리에 있다', 'header ' + pinned.after.header + 'px, chips ' + pinned.after.chips + 'px');
+
+  // 3-2) 키보드·툴바로 보이는 높이가 바뀌었다 돌아와도 헤더는 맨 위, 입력창은 바닥에 붙는다
+  await page.setViewportSize({ width: 390, height: 520 });
+  await page.waitForTimeout(200);
+  const smallView = await page.evaluate(() => ({
+    header: Math.round(document.querySelector('.gc-header').getBoundingClientRect().top),
+    composer: Math.round(document.querySelector('.gc-composer').getBoundingClientRect().bottom),
+    h: window.innerHeight,
+    appH: getComputedStyle(document.documentElement).getPropertyValue('--gc-app-height').trim()
+  }));
+  assert.equal(smallView.header, 0, '높이가 줄자 헤더가 밀렸습니다');
+  assert.ok(Math.abs(smallView.composer - smallView.h) <= 1, '입력창이 바닥에서 떨어짐: ' + smallView.composer + '/' + smallView.h);
+  assert.equal(smallView.appH, smallView.h + 'px');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(200);
+  const backView = await page.evaluate(() => ({
+    header: Math.round(document.querySelector('.gc-header').getBoundingClientRect().top),
+    composer: Math.round(document.querySelector('.gc-composer').getBoundingClientRect().bottom)
+  }));
+  assert.equal(backView.header, 0, '높이가 돌아오자 헤더가 밀렸습니다');
+  assert.equal(backView.composer, 844, '입력창이 바닥에 안 붙었습니다: ' + backView.composer);
+  ok('키보드·툴바로 높이가 바뀌어도 헤더와 입력창이 제자리다');
+
   // 4) 멤버 모달에서 AI 를 바꾸고 저장한 뒤, 새로 고쳐도 그대로여야 한다
   await page.click('#btnChatMembers');
   await page.waitForSelector('#memberModal:not(.gc-hidden)');
@@ -131,6 +221,7 @@ async function main() {
 
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('.gc-composer');
+  await enterChat();
   await page.waitForTimeout(300);
   const chipsReload = await page.$$eval('.gc-chip', els => els.map(e => e.textContent.trim()));
   assert.ok(chipsReload.some(t => t.includes('리스크 검토') && t.includes('OpenAI')), JSON.stringify(chipsReload));
@@ -281,6 +372,27 @@ async function main() {
   assert.ok(replyPrompt.includes(aiText.slice(0, 8)), '프롬프트에 인용 원문이 없습니다');
   ok('보낸 말에 인용 블록이 붙고 AI 프롬프트에도 [답장 대상]이 전달된다');
 
+  // 6-6) 대화를 스크롤한 상태에서도 상단 헤더·칩 바는 맨 위에 고정된다(아이폰 새로고침 버그)
+  await page.evaluate(() => {
+    const box = document.querySelector('#chatMessages');
+    box.scrollTop = Math.max(0, box.scrollHeight - box.clientHeight - 120);
+  });
+  await page.waitForTimeout(150);
+  const headerShot = await page.evaluate(() => ({
+    header: Math.round(document.querySelector('.gc-header').getBoundingClientRect().top),
+    chips: Math.round(document.querySelector('.gc-room').getBoundingClientRect().top),
+    listScroll: Math.round(document.querySelector('#chatMessages').scrollTop),
+    docScroll: Math.round(window.scrollY)
+  }));
+  assert.equal(headerShot.header, 0, '스크롤 후 헤더 top ' + headerShot.header);
+  assert.ok(headerShot.chips >= 40 && headerShot.chips < 80, '칩 바 top ' + headerShot.chips);
+  assert.equal(headerShot.docScroll, 0);
+  if (SHOT_DIR) {
+    fs.mkdirSync(SHOT_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(SHOT_DIR, 'braintalk-header-fixed.png') });
+  }
+  ok('대화를 스크롤해도 상단 헤더·칩 바가 맨 위에 고정된다', '목록 스크롤 ' + headerShot.listScroll + 'px, 헤더 ' + headerShot.header + 'px');
+
   // 동기화 서버 흉내.
   //  · syncOn: 로그인한 것처럼 pull/push에 답한다(pullData가 없으면 원격 없음).
   //  · conflictNext: 다음 push에 '다른 기기가 더 최신'(conflict)으로 답하고, 그 뒤 pull은 conflictData를 준다.
@@ -318,6 +430,17 @@ async function main() {
   });
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('.gc-composer');
+  // 지난 대화가 있으면 시작하기 화면이 이어하기를 권한다.
+  const resume = await page.evaluate(() => ({
+    cta: document.querySelector('#btnStart').textContent.trim(),
+    altVisible: !document.querySelector('#btnStartNew').classList.contains('gc-hidden'),
+    note: document.querySelector('#startNote').textContent.trim()
+  }));
+  assert.equal(resume.cta, '이전 대화 이어하기', resume.cta);
+  assert.equal(resume.altVisible, true, '기록이 있는데 [새 대화로 시작]이 없습니다');
+  assert.match(resume.note, /지난 대화/);
+  ok('지난 대화가 있으면 [이전 대화 이어하기]와 [새 대화로 시작]을 같이 보여 준다');
+  await enterChat();
   await page.waitForTimeout(1000); // 처음 올리기(boot)가 끝나기를 기다린다
   conflictData = await remoteWith(cur => ({ members: cur.members, at: 1, clearedAt: 0, messages: [{ id: 'remote-during-run', role: 'user', text: '다른 기기에서 쓴 말', at: Date.now() }] }));
   conflictNext = true;
@@ -359,6 +482,32 @@ async function main() {
   assert.ok(cleared.clearedAt > 0, '지운 시각이 없음');
   assert.equal(cleared.members, 4, '멤버까지 지워짐');
   assert.ok(cleared.empty, '빈 화면이 안 보임');
+
+  // 6-2-1) 빈 방 화면: 단정한 제목·참여 AI 요약·예시 카드
+  const emptyUI = await page.evaluate(() => {
+    const q = s => document.querySelector(s);
+    const last = document.querySelectorAll('.gc-sample');
+    return {
+      title: (q('.gc-empty-title') || {}).textContent || '',
+      sub: (q('.gc-empty-sub') || {}).textContent || '',
+      badge: (q('#chatEmptyBadge') || {}).textContent || '',
+      team: (q('#chatEmptyTeam') || {}).textContent || '',
+      samples: last.length,
+      lastBottom: last.length ? Math.round(last[last.length - 1].getBoundingClientRect().bottom) : 0,
+      composerTop: Math.round(q('.gc-composer').getBoundingClientRect().top)
+    };
+  });
+  assert.equal(emptyUI.title, '무엇이든 물어보세요');
+  assert.match(emptyUI.sub, /역할마다 다른 관점/);
+  assert.equal(emptyUI.badge, '4명 참여 중');
+  assert.ok(emptyUI.team.length > 0);
+  assert.equal(emptyUI.samples, 3);
+  assert.ok(emptyUI.lastBottom <= emptyUI.composerTop, '예시 카드가 입력창을 덮습니다');
+  await page.locator('.gc-sample').first().click();
+  assert.ok((await page.inputValue('#chatInput')).length > 3, '예시 카드를 눌러도 입력창이 안 채워짐');
+  await page.fill('#chatInput', '');
+  await page.evaluate(() => document.querySelector('#chatInput').blur());
+  ok('빈 방 화면에 제목·참여 AI·예시 카드가 단정하게 놓인다', emptyUI.badge + ' / ' + emptyUI.team + ' / 카드 ' + emptyUI.samples + '개');
   // 아직 [새 대화]를 모르는 다른 기기의 사본: 예전 말 + 지운 뒤에 쓴 말
   const staleRoom = JSON.parse(oldRoom);
   staleRoom.clearedAt = 0;
@@ -368,6 +517,7 @@ async function main() {
   await page.evaluate(() => { sessionStorage.removeItem('studio_sync_applied'); localStorage.removeItem('__test_timeout'); });
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('.gc-composer');
+  await enterChat();
   await page.waitForFunction(() => /합쳤습니다/.test(document.getElementById('toastContainer').textContent), null, { timeout: 8000 });
   await page.waitForTimeout(200);
   const afterSync = await page.evaluate(() => ({
@@ -443,6 +593,28 @@ async function main() {
   assert.ok(afterHang.texts.some(t => /기다리기를 멈췄습니다|응답을 받지 못했습니다/.test(t)), JSON.stringify(afterHang.texts));
   ok('응답이 멈춰도 •••로 남지 않고 타임아웃 안내가 나온다');
 
+  // 9-1) 상단 로고를 누르면 새로고침되어 시작하기 화면으로 돌아온다
+  const brandAttrs = await page.evaluate(() => {
+    const b = document.querySelector('#btnChatReload');
+    return { tag: b.tagName, title: b.getAttribute('title'), aria: b.getAttribute('aria-label'), cursor: getComputedStyle(b).cursor };
+  });
+  assert.equal(brandAttrs.tag, 'BUTTON');
+  assert.equal(brandAttrs.title, '새로고침');
+  assert.equal(brandAttrs.aria, '새로고침');
+  assert.equal(brandAttrs.cursor, 'pointer');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('#btnChatReload')]);
+  await page.waitForSelector('#viewStart');
+  assert.equal(await page.isVisible('#viewStart'), true, '로고 새로고침 뒤 시작하기 화면이 안 떴습니다');
+  await enterChat();
+  await page.waitForTimeout(300);
+  const afterLogo = await page.evaluate(() => ({
+    header: Math.round(document.querySelector('.gc-header').getBoundingClientRect().top),
+    bubbles: document.querySelectorAll('.gc-bubble').length
+  }));
+  assert.equal(afterLogo.header, 0);
+  assert.ok(afterLogo.bubbles >= 2, '대화가 안 남았습니다: ' + afterLogo.bubbles);
+  ok('상단 로고를 누르면 새로고침되고 시작하기 화면부터 다시 뜬다', '대화 ' + afterLogo.bubbles + '개 유지');
+
   // 10) 키가 하나도 없을 때: 보내면 설정 창이 열리고, 인원 수는 그대로 맞는다
   await page.evaluate(() => {
     const s = JSON.parse(localStorage.getItem('ai_consultant_studio_api_v4') || '{}');
@@ -453,6 +625,7 @@ async function main() {
   });
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('.gc-composer');
+  await enterChat();
   await page.waitForTimeout(300);
   const headNoKey = (await page.textContent('#chatHeadSub')).trim();
   assert.match(headNoKey, /명 참여 중 · AI 키 필요/);

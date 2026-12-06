@@ -509,6 +509,10 @@ async function main() {
     }, API_SETTINGS);
     await page.goto(base);
     await page.waitForSelector('.gc-composer');
+    // 앱에 들어오면 시작하기 화면이 먼저 뜬다.
+    assert.equal(await page.isVisible('#viewStart'), true, '시작하기 화면이 안 떴습니다');
+    await page.click('#btnStart');
+    await page.waitForSelector('#viewStart', { state: 'hidden' });
     assert.match(await page.title(), /브레인톡/);
     assert.match((await page.textContent('.gc-title')).trim(), /브레인톡/);
     const logoInfo = await page.$eval('.gc-logo', el => ({ src: el.getAttribute('src'), w: el.naturalWidth }));
