@@ -1,11 +1,14 @@
-/* AI 단톡방 두뇌
+/* 브레인톡(BrainTalk) 두뇌
    화면을 그리지 않고, 계산만 하는 파일입니다(프롬프트·멘션 해석·글 정리).
    - 역할(페르소나) 정의와 기본 멤버 구성
    - 참가자별 시스템 프롬프트, 차례별 요청문, 최종안 요청문
-   - @이름 멘션 해석, AI 티 정리(긴 하이픈·마크다운 제거)
+   - @이름 멘션 해석, 답장(인용) 맥락, AI 티 정리(긴 하이픈·마크다운 제거)
    브라우저에서는 window.GroupChat, 테스트에서는 module.exports로 씁니다. */
 (function (global) {
   'use strict';
+
+  // 앱 이름. 화면·프롬프트·테스트가 같은 값을 쓰도록 한 곳에 둡니다.
+  var BRAND = { name: '브레인톡', en: 'BrainTalk' };
 
   // ---------------------------------------------------------------------------
   // 1. 역할(페르소나)
@@ -107,7 +110,7 @@
 
   function buildMemberSystemPrompt(member) {
     var role = ROLES[(member && member.roleId) || 'strategy'] || ROLES.strategy;
-    return '너는 한국어 AI 단톡방의 참가자 "' + role.name + '"이다. 방에는 사용자와 다른 AI 참가자가 함께 있다.\n' +
+    return '너는 한국어 AI 단톡방 ' + BRAND.name + '의 참가자 "' + role.name + '"이다. 방에는 사용자와 다른 AI 참가자가 함께 있다.\n' +
       role.persona + '\n\n' + SPEAK_RULES + '\n\n' +
       '[이 방의 목적]\n사용자가 올린 주제나 초안을 여러 관점에서 짧게 주고받아, 마지막에 바로 쓸 수 있는 결과물로 좁히는 방이다.';
   }
@@ -149,20 +152,56 @@
     return out.join('\n');
   }
 
+  // ---------------------------------------------------------------------------
+  // 3-1. 답장(인용) 맥락
+  //    말풍선을 길게 눌러 [답장하기]를 고르면, 그 말을 인용한 채로 보냅니다.
+  //    화면에는 인용 블록으로, AI에게는 [답장 대상: 작성자 "원문"] 한 줄로 전달합니다.
+  // ---------------------------------------------------------------------------
+  function replyAuthorName(reply) {
+    if (!reply || typeof reply !== 'object') return '';
+    var who = String(reply.author || '').replace(/\s+/g, ' ').trim();
+    if (who) return who.slice(0, 40);
+    if (reply.role === 'ai' && ROLES[reply.roleId]) return ROLES[reply.roleId].name;
+    return '나';
+  }
+
+  // 저장·동기화에서 온 인용도 믿지 않고 모양을 맞춘다. 본문이 없으면 답장이 아니다.
+  function normalizeReply(reply) {
+    if (!reply || typeof reply !== 'object') return null;
+    var text = String(reply.text || '').replace(/\s+/g, ' ').trim();
+    if (!text) return null;
+    return {
+      id: String(reply.id || '').slice(0, 64),
+      author: replyAuthorName(reply),
+      role: reply.role === 'ai' ? 'ai' : 'user',
+      roleId: ROLES[reply.roleId] ? reply.roleId : '',
+      text: text.slice(0, 2000)
+    };
+  }
+
+  function buildReplyLine(reply, max) {
+    var r = normalizeReply(reply);
+    if (!r) return '';
+    return '[답장 대상: ' + r.author + ' "' + clip(r.text, max || 300) + '"]';
+  }
+
   function buildRoundPrompt(opts) {
     var o = opts || {};
     var me = o.member || { roleId: 'strategy' };
     var role = ROLES[me.roleId] || ROLES.strategy;
     var topic = String(o.topic || '').trim();
     var transcript = transcriptText(o.messages || [], { maxChars: o.maxChars || 6000 });
+    var replyLine = buildReplyLine(o.reply, 300);
     var parts = [];
     if (topic) parts.push('[사용자가 올린 주제]\n' + clip(topic, 4000));
+    if (replyLine) parts.push(replyLine);
     if (transcript) parts.push('[지금까지 오간 말]\n' + transcript);
     parts.push('[지금 할 일]\n' +
       '이제 "' + role.name + '" 차례다. 같은 방의 다른 AI들이 지금 동시에 각자 답을 쓰고 있다. ' +
       (transcript
         ? '위에 오간 말에서 짚을 게 있으면 한 줄만 짚고, ' + role.name + '의 관점에서 새 내용을 2~3문장 150자 안팎으로 말한다.'
         : '아직 아무 말도 없었으니, 주제를 ' + role.name + '의 관점에서 2~3문장 150자 안팎으로 첫 발언한다.') +
+      (replyLine ? ' 사용자가 위 [답장 대상] 말에 답장을 달았으니, 그 말의 내용을 이어받아 답한다.' : '') +
       (o.mentioned ? ' 사용자가 너를 이름으로 불렀으니, 다른 참가자에게 넘기지 말고 네 답을 분명히 낸다.' : '') +
       '\n설명이나 머리말 없이 말할 내용만 쓴다.');
     return parts.join('\n\n');
@@ -324,6 +363,7 @@
   }
 
   var api = {
+    BRAND: BRAND,
     ROLES: ROLES,
     ROLE_ORDER: ROLE_ORDER,
     DEFAULT_ROLE_IDS: DEFAULT_ROLE_IDS,
@@ -335,6 +375,9 @@
     buildMemberSystemPrompt: buildMemberSystemPrompt,
     buildRoundPrompt: buildRoundPrompt,
     buildFinalPrompt: buildFinalPrompt,
+    buildReplyLine: buildReplyLine,
+    normalizeReply: normalizeReply,
+    replyAuthorName: replyAuthorName,
     transcriptText: transcriptText,
     parseMentions: parseMentions,
     normalizeMembers: normalizeMembers,

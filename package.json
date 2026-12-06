@@ -1,7 +1,7 @@
 {
-  "name": "ai-tone-eraser",
+  "name": "braintalk",
   "private": true,
-  "description": "한국어 AI 티 지우개 (정적 페이지). 빌드 단계는 CSS 생성뿐입니다.",
+  "description": "브레인톡(BrainTalk): 여러 AI가 한 방에서 토론하는 AI 단톡방 (정적 페이지). 빌드 단계는 CSS 생성뿐입니다.",
   "scripts": {
     "build:css": "tailwindcss -c tailwind.config.js -i tailwind.input.css -o tailwind.css --minify",
     "test": "node --test tests/*.test.js && node tests/e2e.cjs && node tests/chat-mobile.cjs"

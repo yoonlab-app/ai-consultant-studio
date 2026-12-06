@@ -1,0 +1,33 @@
+{
+  "name": "브레인톡",
+  "short_name": "브레인톡",
+  "description": "여러 AI가 한 방에서 역할을 나눠 토론하고, 복사·답장으로 바로 이어 쓰는 AI 단톡방.",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F6F8FB",
+  "theme_color": "#1D4ED8",
+  "icons": [
+    {
+      "src": "assets/braintalk-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/braintalk-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/braintalk-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
