@@ -97,10 +97,15 @@
     /* 아이폰 인앱 브라우저(Safari·카톡·인스타)는 하단 툴바가 화면을 덮습니다.
        100dvh만 믿으면 입력창이 툴바에 가리므로, 실제 보이는 높이(--gc-app-height, JS가 visualViewport로 채움)를
        먼저 쓰고 없을 때만 100dvh → 100vh 순으로 떨어집니다. */
+    /* 대화 화면은 문서 스크롤을 아예 없앤다. body를 fixed로 두면 아이폰이 주소창·키보드 때문에
+       문서를 밀어 올려도(리로드 후 스크롤 복원 포함) 상단 헤더·칩 바가 화면 밖으로 나가지 않는다.
+       스크롤은 #chatMessages 안에서만 일어난다. */
+    html.gc-chat-mode { height: 100%; overflow: hidden; overscroll-behavior: none; }
     body.gc-chat-mode {
+      position: fixed; top: 0; left: 0; right: 0;
       overflow: hidden; display: flex; flex-direction: column;
       height: 100vh; height: 100dvh; height: var(--gc-app-height, 100dvh);
-      min-height: -webkit-fill-available;
+      min-height: 0; overscroll-behavior: none;
     }
     body.gc-chat-mode #viewChat { flex: 1 1 auto; height: auto; min-height: 0; }
     body.gc-chat-mode #remoteNotice { flex: 0 0 auto; }
@@ -108,17 +113,19 @@
 
     #viewChat {
       height: 100vh; height: 100dvh; height: var(--gc-app-height, 100dvh);
-      min-height: -webkit-fill-available;
       display: flex; flex-direction: column; background: var(--gc-bg); color: var(--gc-ink); overflow: hidden;
+      position: relative;
     }
 
     .gc-header { flex: 0 0 auto; background: rgba(255,255,255,.86); backdrop-filter: blur(10px); border-bottom: 1px solid var(--gc-line); }
     .dark .gc-header { background: rgba(11,18,32,.86); }
     .gc-head-in { max-width: 760px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 12px; }
-    .gc-brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+    .gc-brand { appearance: none; border: none; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; padding: 0; border-radius: 12px; -webkit-tap-highlight-color: transparent; }
+    .gc-brand:active { opacity: .72; }
+    .gc-brand:focus-visible { outline: 2px solid var(--gc-primary); outline-offset: 3px; }
     .gc-logo { width: 32px; height: 32px; border-radius: 10px; flex: 0 0 auto; box-shadow: var(--gc-shadow); }
-    .gc-title { font-size: 15px; font-weight: 800; letter-spacing: -.01em; line-height: 1.2; }
-    .gc-sub { font-size: 11px; color: var(--gc-sub); line-height: 1.3; margin-top: 1px; }
+    .gc-title { display: block; font-size: 15px; font-weight: 800; letter-spacing: -.01em; line-height: 1.2; }
+    .gc-sub { display: block; font-size: 11px; color: var(--gc-sub); line-height: 1.3; margin-top: 1px; }
     .gc-head-actions { display: flex; gap: 6px; flex: 0 0 auto; }
 
     .gc-btn {
@@ -270,9 +277,73 @@
     .gc-replybar-x:hover { background: var(--gc-surface); }
 
     .gc-selectcopy-text { display: block; width: 100%; min-height: 38vh; max-height: 52vh; resize: none; border: 1px solid var(--gc-line); background: var(--gc-bg); color: var(--gc-ink); border-radius: 12px; padding: 12px; font: inherit; font-size: 14px; line-height: 1.8; white-space: pre-wrap; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+
+    /* ===== v24 시작하기 화면 ===== */
+    #viewStart {
+      position: fixed; inset: 0; z-index: 90;
+      display: flex; flex-direction: column;
+      height: 100vh; height: 100dvh; height: var(--gc-app-height, 100dvh);
+      padding: calc(env(safe-area-inset-top, 0px) + 12px) 22px calc(env(safe-area-inset-bottom, 0px) + 18px);
+      background: var(--gc-surface); color: var(--gc-ink); overflow: hidden;
+    }
+    .gc-start-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 8px 0 20px; }
+    .gc-start-logo { width: 112px; height: 112px; border-radius: 32px; display: block; box-shadow: 0 22px 44px -20px rgba(29,78,216,.55), 0 3px 10px -4px rgba(15,23,42,.18); }
+    .gc-start-title { font-size: 30px; font-weight: 900; letter-spacing: -.035em; line-height: 1.15; margin-top: 24px; }
+    .gc-start-sub { font-size: 15px; font-weight: 600; color: var(--gc-sub); line-height: 1.65; margin-top: 9px; word-break: keep-all; max-width: 300px; }
+    .gc-start-points { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 20px; }
+    .gc-start-point { font-size: 11.5px; font-weight: 800; color: var(--gc-sub); background: var(--gc-surface-2); border-radius: 999px; padding: 6px 11px; }
+    .gc-start-foot { flex: 0 0 auto; width: 100%; max-width: 460px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
+    .gc-start-cta { appearance: none; border: none; width: 100%; height: 56px; border-radius: 16px; background: var(--gc-primary); color: #fff; font: inherit; font-size: 16.5px; font-weight: 800; letter-spacing: -.01em; cursor: pointer; box-shadow: 0 14px 26px -14px rgba(29,78,216,.85); -webkit-tap-highlight-color: transparent; }
+    .gc-start-cta:active { transform: translateY(1px); background: var(--gc-primary-2); }
+    .gc-start-cta:focus-visible { outline: 2px solid var(--gc-primary); outline-offset: 3px; }
+    .gc-start-alt { appearance: none; border: none; background: transparent; color: var(--gc-sub); font: inherit; font-size: 13.5px; font-weight: 700; padding: 12px; border-radius: 12px; cursor: pointer; }
+    .gc-start-alt:hover { background: var(--gc-surface-2); }
+    .gc-start-note { text-align: center; font-size: 11px; line-height: 1.5; color: var(--gc-soft); margin-top: 2px; }
+    @media (max-height: 620px) {
+      .gc-start-logo { width: 84px; height: 84px; border-radius: 24px; }
+      .gc-start-title { font-size: 26px; margin-top: 16px; }
+      .gc-start-points { display: none; }
+    }
+
+    /* ===== v24 빈 방(새 대화) 화면 ===== */
+    .gc-empty { margin: 2px auto 0; width: 100%; max-width: 480px; text-align: left; padding: 0; }
+    .gc-empty-head { display: flex; align-items: center; gap: 12px; }
+    .gc-empty-logo { width: 46px; height: 46px; border-radius: 14px; flex: 0 0 auto; box-shadow: 0 8px 18px -10px rgba(29,78,216,.6); }
+    .gc-empty-title { font-size: 18px; font-weight: 900; letter-spacing: -.025em; line-height: 1.3; }
+    .gc-empty-sub { font-size: 12.5px; color: var(--gc-sub); line-height: 1.55; margin-top: 3px; word-break: keep-all; }
+    .gc-empty-team { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 18px; }
+    .gc-empty-badge { display: inline-block; font-size: 11px; font-weight: 800; color: var(--gc-primary); background: #E9EFFF; border-radius: 999px; padding: 4px 10px; }
+    .dark .gc-empty-badge { background: rgba(29,78,216,.25); color: #BFD0FF; }
+    .gc-empty-team-text { font-size: 11.5px; font-weight: 700; color: var(--gc-soft); }
+    .gc-empty-label { font-size: 11.5px; font-weight: 800; color: var(--gc-soft); letter-spacing: .01em; margin: 20px 2px 0; }
+    .gc-samples { display: flex; flex-direction: column; gap: 8px; margin-top: 9px; }
+    .gc-sample { appearance: none; display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid var(--gc-line); background: var(--gc-surface); color: var(--gc-ink); border-radius: 15px; padding: 13px 14px; font: inherit; font-size: 13.5px; font-weight: 700; line-height: 1.45; cursor: pointer; word-break: keep-all; box-shadow: 0 1px 2px rgba(15,23,42,.04); -webkit-tap-highlight-color: transparent; }
+    .gc-sample:hover { background: var(--gc-surface-2); }
+    .gc-sample:active { transform: translateY(1px); }
+    .gc-sample-ico { width: 24px; height: 24px; border-radius: 8px; background: var(--gc-surface-2); color: var(--gc-primary); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 900; flex: 0 0 auto; }
+    .gc-sample-arrow { margin-left: auto; color: var(--gc-soft); font-size: 14px; font-weight: 800; flex: 0 0 auto; }
   </style>
 </head>
 <body class="min-h-screen">
+
+  <!-- ================= 시작하기 화면 (v24) ================= -->
+  <div id="viewStart" class="gc-hidden" role="dialog" aria-modal="true" aria-labelledby="startTitle">
+    <div class="gc-start-body">
+      <img src="assets/braintalk-icon-512.png" alt="" class="gc-start-logo" width="112" height="112" />
+      <h1 id="startTitle" class="gc-start-title">브레인톡</h1>
+      <p class="gc-start-sub">여러 AI 팀원과 한 방에서<br />바로 이야기하세요</p>
+      <div class="gc-start-points">
+        <span class="gc-start-point">역할마다 다른 관점</span>
+        <span class="gc-start-point">한 번에 최종안</span>
+        <span class="gc-start-point">대화는 기기에 저장</span>
+      </div>
+    </div>
+    <div class="gc-start-foot">
+      <button id="btnStart" type="button" class="gc-start-cta">시작하기</button>
+      <button id="btnStartNew" type="button" class="gc-start-alt gc-hidden">새 대화로 시작</button>
+      <p id="startNote" class="gc-start-note">Gemini 키 하나면 바로 시작할 수 있습니다</p>
+    </div>
+  </div>
 
   <!-- 어드민 공지 배너 -->
   <div id="remoteNotice" class="hidden bg-slate-900 text-white">
@@ -389,13 +460,13 @@
   <div id="viewChat">
     <header class="gc-header">
       <div class="gc-head-in">
-        <div class="gc-brand">
+        <button id="btnChatReload" type="button" class="gc-brand" title="새로고침" aria-label="새로고침">
           <img src="assets/braintalk-icon-192.png" alt="브레인톡" class="gc-logo" width="32" height="32" />
-          <div class="min-w-0">
-            <p class="gc-title">브레인톡 <span class="gc-title-en">BrainTalk</span></p>
-            <p class="gc-sub" id="chatHeadSub">AI 컨설턴트 스튜디오</p>
-          </div>
-        </div>
+          <span class="min-w-0">
+            <span class="gc-title">브레인톡 <span class="gc-title-en">BrainTalk</span></span>
+            <span class="gc-sub" id="chatHeadSub">AI 컨설턴트 스튜디오</span>
+          </span>
+        </button>
         <div class="gc-head-actions">
           <button id="btnChatMembers" type="button" class="gc-btn">멤버</button>
           <button id="btnChatSettings" type="button" class="gc-btn" aria-label="설정">설정</button>
@@ -1220,8 +1291,18 @@
       const CHUNK_SIZE = 2500;
       const MAX_CONTINUATIONS = 3;
 
-      const APP_VERSION = 'v23';
+      const APP_VERSION = 'v24';
       const APP_CHANGELOG = [
+        {
+          version: 'v24',
+          title: '시작하기 화면 · 상단 고정 · 로고 새로고침',
+          items: [
+            '앱에 들어오면 브레인톡 시작하기 화면이 먼저 뜹니다. 지난 대화가 있으면 [이전 대화 이어하기]로 바로 이어서 볼 수 있습니다.',
+            '아이폰에서 새로고침하거나 스크롤해도 상단 헤더와 멤버 칩 바가 화면 위로 밀리지 않고 그대로 고정됩니다.',
+            '상단 왼쪽 브레인톡 로고를 누르면 새로고침됩니다.',
+            '대화가 없을 때 나오는 빈 화면을 정돈하고 예시 질문 카드를 넣었습니다. 누르면 입력창에 바로 들어갑니다.'
+          ]
+        },
         {
           version: 'v23',
           title: '브레인톡으로 이름을 바꿈 · 말풍선 복사·답장',
@@ -3528,6 +3609,16 @@
         const h = Math.round((vv && vv.height) || window.innerHeight || 0);
         if (!h) return;
         document.documentElement.style.setProperty('--gc-app-height', h + 'px');
+        lockChatDocumentScroll();
+      }
+      // 아이폰은 키보드·주소창·리로드 복원 때문에 문서를 위로 밀어 올린다. 그대로 두면 상단 헤더와
+      // 칩 바가 화면 밖으로 나가고 하얀 빈 공간만 남는다. 대화 화면에서는 문서 스크롤을 0으로 되돌린다.
+      function lockChatDocumentScroll() {
+        if (!document.body.classList.contains('gc-chat-mode')) return;
+        const se = document.scrollingElement || document.documentElement;
+        if ((window.scrollY || 0) > 0 || (se && se.scrollTop > 0)) {
+          try { window.scrollTo(0, 0); } catch (e) {}
+        }
       }
 
       function chatNearBottom() {
@@ -3580,6 +3671,8 @@
         // 빈 화면 뱃지는 한 번 그려 두고 그대로 남아서, 멤버를 추가·삭제하면 숫자가 어긋났다.
         const badge = byId('chatEmptyBadge');
         if (badge) badge.textContent = chat.members.length + '명 참여 중';
+        const team = byId('chatEmptyTeam');
+        if (team) team.textContent = ready.length ? 'AI ' + ready.length + '개 연결됨' : 'AI 키를 넣으면 바로 답합니다';
       }
 
       function chatDots() {
@@ -3822,24 +3915,66 @@
       function chatEmptyEl() {
         const wrap = document.createElement('div');
         wrap.className = 'gc-empty';
+
+        const head = document.createElement('div');
+        head.className = 'gc-empty-head';
+        const logo = document.createElement('img');
+        logo.className = 'gc-empty-logo';
+        logo.src = 'assets/braintalk-icon-192.png';
+        logo.alt = '';
+        logo.width = 46;
+        logo.height = 46;
+        head.appendChild(logo);
+        const headText = document.createElement('div');
+        headText.className = 'min-w-0';
+        const h = document.createElement('p');
+        h.className = 'gc-empty-title';
+        h.textContent = '무엇이든 물어보세요';
+        headText.appendChild(h);
+        const p = document.createElement('p');
+        p.className = 'gc-empty-sub';
+        p.textContent = '주제나 초안을 올리면 역할마다 다른 관점으로 답합니다.';
+        headText.appendChild(p);
+        head.appendChild(headText);
+        wrap.appendChild(head);
+
+        const team = document.createElement('div');
+        team.className = 'gc-empty-team';
         const badge = document.createElement('span');
         badge.className = 'gc-empty-badge';
         badge.id = 'chatEmptyBadge';
         badge.textContent = chat.members.length + '명 참여 중';
-        wrap.appendChild(badge);
-        const h = document.createElement('h2');
-        h.textContent = '여러 AI와 한 방에서';
-        wrap.appendChild(h);
-        const p = document.createElement('p');
-        p.textContent = '주제나 초안을 올리면 역할마다 다른 관점으로 답합니다. 말풍선을 길게 누르면 복사하거나 답장할 수 있고, 아래 [최종안 합치기]로 한 장으로 정리하세요.';
-        wrap.appendChild(p);
+        team.appendChild(badge);
+        const ready = chatAvailableProviders();
+        const teamText = document.createElement('span');
+        teamText.className = 'gc-empty-team-text';
+        teamText.id = 'chatEmptyTeam';
+        teamText.textContent = ready.length ? 'AI ' + ready.length + '개 연결됨' : 'AI 키를 넣으면 바로 답합니다';
+        team.appendChild(teamText);
+        wrap.appendChild(team);
+
+        const label = document.createElement('p');
+        label.className = 'gc-empty-label';
+        label.textContent = '이렇게 물어보세요';
+        wrap.appendChild(label);
+
         const samples = document.createElement('div');
         samples.className = 'gc-samples';
-        CHAT_SAMPLES.forEach(t => {
+        CHAT_SAMPLES.forEach((t, i) => {
           const b = document.createElement('button');
           b.type = 'button';
           b.className = 'gc-sample';
-          b.textContent = t;
+          const ico = document.createElement('span');
+          ico.className = 'gc-sample-ico';
+          ico.textContent = String(i + 1);
+          b.appendChild(ico);
+          const txt = document.createElement('span');
+          txt.textContent = t;
+          b.appendChild(txt);
+          const arrow = document.createElement('span');
+          arrow.className = 'gc-sample-arrow';
+          arrow.textContent = '↗';
+          b.appendChild(arrow);
           b.addEventListener('click', () => {
             const input = byId('chatInput');
             if (!input) return;
@@ -3855,6 +3990,46 @@
         return wrap;
       }
 
+      // ===== 시작하기 화면 =====
+      function startScreenVisible() {
+        const el = byId('viewStart');
+        return !!el && !el.classList.contains('gc-hidden');
+      }
+      function updateStartScreen() {
+        const n = (chat.messages || []).length;
+        const cta = byId('btnStart');
+        const alt = byId('btnStartNew');
+        const note = byId('startNote');
+        if (cta) cta.textContent = n ? '이전 대화 이어하기' : '시작하기';
+        if (alt) alt.classList.toggle('gc-hidden', !n);
+        if (note) note.textContent = n
+          ? '지난 대화 ' + n + '개가 이 기기에 저장되어 있습니다'
+          : 'Gemini 키 하나면 바로 시작할 수 있습니다';
+      }
+      function showStartScreen() {
+        const el = byId('viewStart');
+        if (!el) return;
+        updateStartScreen();
+        el.classList.remove('gc-hidden');
+        syncChatViewportHeight();
+      }
+      function hideStartScreen() {
+        const el = byId('viewStart');
+        if (el) el.classList.add('gc-hidden');
+      }
+      function startFromScreen() {
+        hideStartScreen();
+        syncChatViewportHeight();
+        renderChat();
+        requestAnimationFrame(() => chatScrollToBottom(true));
+      }
+      function startNewFromScreen() {
+        hideStartScreen();
+        syncChatViewportHeight();
+        renderChat();
+        requestAnimationFrame(() => clearChat());
+      }
+
       function renderChat() {
         const inner = byId('chatMessagesInner');
         if (!inner) return;
@@ -3864,6 +4039,7 @@
         if (!chat.messages.length) inner.appendChild(chatEmptyEl());
         else chat.messages.forEach(m => inner.appendChild(m.role === 'note' ? chatNoteEl(m) : chatBubbleEl(m)));
         renderChatMembers();
+        if (startScreenVisible()) updateStartScreen();
         if (stick) requestAnimationFrame(() => chatScrollToBottom(true));
       }
 
@@ -4312,6 +4488,10 @@
 
       function bindChatEvents() {
         on('btnChatSend', 'click', () => sendChat());
+        // 상단 로고를 누르면 새로고침(시작하기 화면으로 돌아간다).
+        on('btnChatReload', 'click', () => { window.location.reload(); });
+        on('btnStart', 'click', startFromScreen);
+        on('btnStartNew', 'click', startNewFromScreen);
 
         // 말풍선 메뉴
         on('btnMsgActionClose', 'click', closeMsgAction);
@@ -4470,6 +4650,11 @@
         syncChatViewportHeight();
         window.addEventListener('resize', syncChatViewportHeight);
         window.addEventListener('orientationchange', () => setTimeout(syncChatViewportHeight, 120));
+        // 아이폰은 뒤로 가기·리로드 복원(pageshow) 뒤에 문서를 밀어 둔 채 돌아온다.
+        window.addEventListener('pageshow', () => setTimeout(syncChatViewportHeight, 0));
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) syncChatViewportHeight(); });
+        const chatInputEl = byId('chatInput');
+        if (chatInputEl) chatInputEl.addEventListener('blur', () => setTimeout(syncChatViewportHeight, 80));
         if (window.visualViewport) {
           window.visualViewport.addEventListener('resize', () => {
             syncChatViewportHeight();
@@ -4485,6 +4670,8 @@
         routeFromHash();
         renderChat();
         renderChatReplyBar();
+        // 앱에 처음 들어올 때는 시작하기 화면을 먼저 보여 준다(#eraser로 바로 들어온 경우는 제외).
+        if (location.hash !== '#eraser') showStartScreen();
       }
 
       function init() {
