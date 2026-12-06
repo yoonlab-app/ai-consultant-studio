@@ -52,9 +52,10 @@ async function main() {
   await context.route('https://cdn.jsdelivr.net/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
 
   const calls = { openai: [], gemini: [] };
+  let aiDelay = 1200;
   await context.route('https://api.openai.com/**', async route => {
     calls.openai.push(JSON.parse(route.request().postData() || '{}'));
-    await new Promise(r => setTimeout(r, 1200)); // 4명이 동시에 뜨는지 재려고 일부러 늦춘다
+    await new Promise(r => setTimeout(r, aiDelay)); // 4명이 동시에 뜨는지 재려고 일부러 늦춘다
     await route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse('핵심은 예산입니다. 먼저 300만원부터 정하고 나머지를 나누세요.') });
   });
   await context.route('https://generativelanguage.googleapis.com/**', async route => {
@@ -71,7 +72,7 @@ async function main() {
     localStorage.setItem('ai_consultant_studio_api_v4', JSON.stringify(settings));
   }, API_SETTINGS);
   // 타임아웃을 실제 25초만큼 기다리지 않도록 짧게 잡는다(가짜 응답 1.2초보다 길게).
-  await context.addInitScript(() => { window.__AI_REPLY_TIMEOUT_MS = 2500; });
+  await context.addInitScript(() => { window.__AI_REPLY_TIMEOUT_MS = Number(localStorage.getItem('__test_timeout')) || 2500; });
 
   const page = await context.newPage();
   const errors = [];
@@ -156,6 +157,107 @@ async function main() {
   const tokens = Number(first.max_completion_tokens || first.max_tokens);
   assert.ok(tokens > 0 && tokens <= 800, String(tokens));
   ok('짧은 답변 지시와 작은 max_tokens', 'max_tokens ' + tokens);
+
+  // 동기화 서버 흉내.
+  //  · syncOn: 로그인한 것처럼 pull/push에 답한다(pullData가 없으면 원격 없음).
+  //  · conflictNext: 다음 push에 '다른 기기가 더 최신'(conflict)으로 답하고, 그 뒤 pull은 conflictData를 준다.
+  let syncOn = false, pullData = null, conflictNext = false, conflictData = null;
+  await context.route('https://yoonlab-oauth.*.workers.dev/**', async route => {
+    const url = route.request().url();
+    if (syncOn && url.includes('/api/sync/pull')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify(pullData || { exists: false }) });
+    if (syncOn && url.includes('/api/sync/push')) {
+      if (conflictNext) {
+        conflictNext = false;
+        pullData = conflictData;
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ conflict: true }) });
+      }
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, updated_at: Date.now(), revision: 9 }) });
+    }
+    return route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
+  });
+  async function remoteWith(roomFn) {
+    return page.evaluate(src => {
+      const room = (0, eval)('(' + src + ')')(JSON.parse(localStorage.getItem('ai_group_chat_room_v1') || '{}'));
+      const keys = {};
+      ['ai_consultant_studio_theme', 'ai_consultant_studio_api_v4', 'ai_tone_eraser_draft_v1', 'ai_tone_eraser_history_v1'].forEach(k => { const v = localStorage.getItem(k); if (v != null) keys[k] = v; });
+      keys.ai_group_chat_room_v1 = JSON.stringify(room);
+      localStorage.setItem('ai_consultant_studio_sync_token_v1', JSON.stringify({ token: 'dummy-token', expires: Date.now() + 3600000 }));
+      return { exists: true, updated_at: Date.now() + 600000, revision: 8, sync_email: 'someone@example.com', payload_json: JSON.stringify({ v: 1, keys }) };
+    }, roomFn.toString());
+  }
+
+  // 6-1) 답하는 중에 다른 기기의 대화가 동기화로 들어와도 지워지지 않는다
+  //      (답이 길어지는 사이 이 기기가 올린 push가 conflict를 받고, 다른 기기 사본을 내려받는 경우)
+  syncOn = true; pullData = null;
+  await page.evaluate(() => {
+    localStorage.setItem('ai_consultant_studio_sync_token_v1', JSON.stringify({ token: 'dummy-token', expires: Date.now() + 3600000 }));
+    localStorage.setItem('__test_timeout', '15000'); // 이번 답변은 길게 걸리게 한다
+  });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.gc-composer');
+  await page.waitForTimeout(1000); // 처음 올리기(boot)가 끝나기를 기다린다
+  conflictData = await remoteWith(cur => ({ members: cur.members, at: 1, clearedAt: 0, messages: [{ id: 'remote-during-run', role: 'user', text: '다른 기기에서 쓴 말', at: Date.now() }] }));
+  conflictNext = true;
+  aiDelay = 5000;
+  await page.fill('#chatInput', '다른 기기와 같이 쓰면?');
+  await page.click('#btnChatSend');
+  await page.waitForSelector('#btnChatStop:not(.gc-hidden)');
+  await page.waitForFunction(() => /합쳤습니다/.test(document.getElementById('toastContainer').textContent), null, { timeout: 8000 });
+  const stillRunning = await page.evaluate(() => !!document.querySelector('#btnChatStop:not(.gc-hidden)'));
+  assert.ok(stillRunning, '동기화가 답변이 끝난 뒤에 와서 이 시나리오를 확인하지 못함');
+  await page.waitForFunction(() => !document.querySelector('#btnChatStop:not(.gc-hidden)'), null, { timeout: 20000 });
+  aiDelay = 1200;
+  await page.waitForTimeout(200);
+  const mergedRun = await page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem('ai_group_chat_room_v1') || '{}');
+    return { ids: (d.messages || []).map(m => m.id), texts: Array.from(document.querySelectorAll('.gc-bubble')).map(e => e.textContent.trim()) };
+  });
+  assert.ok(mergedRun.ids.includes('remote-during-run'), '받아 온 말이 저장에서 사라짐');
+  assert.ok(mergedRun.texts.includes('다른 기기에서 쓴 말'), '받아 온 말이 화면에 없음');
+  assert.ok(mergedRun.texts.includes('다른 기기와 같이 쓰면?'), '이 기기 말이 사라짐');
+  assert.ok(mergedRun.texts.includes('예산 300만원으로 캠페인 기획안을 다듬어 줘'), '이 기기의 예전 말이 사라짐');
+  const thisRound = mergedRun.texts.slice(mergedRun.texts.indexOf('다른 기기와 같이 쓰면?') + 1);
+  assert.ok(thisRound.filter(t => /예산입니다/.test(t)).length >= 2, '이번 답변이 사라짐: ' + JSON.stringify(thisRound));
+  ok('답하는 중에 받은 다른 기기 대화도 끝난 뒤 합쳐진다');
+
+  // 6-2) [새 대화]: 대화만 비우고, 지운 말은 동기화로 다시 살아나지 않는다
+  syncOn = false;
+  const oldRoom = await page.evaluate(() => localStorage.getItem('ai_group_chat_room_v1'));
+  await page.click('#btnChatClear');
+  await page.waitForSelector('#confirmModal:not(.hidden)');
+  await page.click('#btnConfirmOk');
+  await page.waitForTimeout(200);
+  const cleared = await page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem('ai_group_chat_room_v1') || '{}');
+    return { n: (d.messages || []).length, clearedAt: d.clearedAt, members: (d.members || []).length, bubbles: document.querySelectorAll('.gc-bubble').length, empty: !!document.querySelector('#chatEmptyBadge') };
+  });
+  assert.equal(cleared.n, 0);
+  assert.equal(cleared.bubbles, 0);
+  assert.ok(cleared.clearedAt > 0, '지운 시각이 없음');
+  assert.equal(cleared.members, 4, '멤버까지 지워짐');
+  assert.ok(cleared.empty, '빈 화면이 안 보임');
+  // 아직 [새 대화]를 모르는 다른 기기의 사본: 예전 말 + 지운 뒤에 쓴 말
+  const staleRoom = JSON.parse(oldRoom);
+  staleRoom.clearedAt = 0;
+  staleRoom.messages.push({ id: 'remote-after-clear', role: 'user', text: '지운 뒤에 다른 기기에서 쓴 말', at: Date.now() + 1000 });
+  pullData = await remoteWith(new Function('return ' + JSON.stringify(staleRoom)));
+  syncOn = true;
+  await page.evaluate(() => { sessionStorage.removeItem('studio_sync_applied'); localStorage.removeItem('__test_timeout'); });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.gc-composer');
+  await page.waitForFunction(() => /합쳤습니다/.test(document.getElementById('toastContainer').textContent), null, { timeout: 8000 });
+  await page.waitForTimeout(200);
+  const afterSync = await page.evaluate(() => ({
+    ids: JSON.parse(localStorage.getItem('ai_group_chat_room_v1')).messages.map(m => m.id),
+    bubbles: Array.from(document.querySelectorAll('.gc-bubble')).map(e => e.textContent.trim())
+  }));
+  assert.deepEqual(afterSync.ids, ['remote-after-clear'], '지운 말이 되살아남: ' + JSON.stringify(afterSync.ids));
+  assert.deepEqual(afterSync.bubbles, ['지운 뒤에 다른 기기에서 쓴 말']);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert.ok(overflow <= 0, '가로 넘침 ' + overflow + 'px');
+  syncOn = false; pullData = null;
+  await page.evaluate(() => localStorage.removeItem('ai_consultant_studio_sync_token_v1'));
+  ok('[새 대화]는 대화만 비우고, 지운 말은 동기화로 되살아나지 않는다');
 
   // 7) 입력창: 플레이스홀더가 한 줄에 들어가고, 모바일에서는 안내줄을 숨긴다
   const inputInfo = await page.evaluate(() => {

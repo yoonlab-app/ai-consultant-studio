@@ -63,7 +63,7 @@ test('멘션이 없으면 아무도 고르지 않는다', () => {
 });
 
 test('URL 안의 @핸들은 멘션으로 잡지 않는다', () => {
-  const r = G.parseMentions('https://youtube.com/@seungsang_lab?si=abc123 이 영상 봐 줘', members);
+  const r = G.parseMentions('https://youtube.com/@example_channel?si=abc123 이 영상 봐 줘', members);
   assert.equal(r.any, false);
   assert.deepEqual(r.roleIds, []);
   assert.deepEqual(r.unknown, []);
@@ -77,7 +77,7 @@ test('이메일 주소의 @는 멘션으로 잡지 않는다', () => {
 });
 
 test('URL과 진짜 멘션이 같이 있으면 멘션만 고른다', () => {
-  const r = G.parseMentions('https://youtube.com/@seungsang_lab 링크 보고 @전략 의견 줘', members);
+  const r = G.parseMentions('https://youtube.com/@example_channel 링크 보고 @전략 의견 줘', members);
   assert.deepEqual(r.roleIds, ['strategy']);
   assert.deepEqual(r.unknown, []);
 });
@@ -131,4 +131,18 @@ test('AI 글의 긴 하이픈·마크다운·챗봇 말투를 지운다', () => 
 test('긴 하이픈이 문장 끝에 오면 쉼표를 남기지 않는다', () => {
   assert.equal(G.tidy('결론은 하나—'), '결론은 하나');
   assert.equal(G.tidy('첫째—둘째'), '첫째, 둘째');
+});
+
+test('숫자 범위의 대시는 물결표로 바꾼다', () => {
+  assert.equal(G.tidy('기한은 12월 3–5일, 예산 10 — 20만 원입니다.'), '기한은 12월 3~5일, 예산 10~20만 원입니다.');
+  assert.equal(G.tidy('예산은 정했다 — 300만 원이다.'), '예산은 정했다, 300만 원이다.');
+});
+
+test('역할 이름으로 시작하는 다른 낱말은 멘션으로 잡지 않는다', () => {
+  const r = G.parseMentions('@글로벌 진출 어때?', members);
+  assert.deepEqual(r.roleIds, []);
+  assert.deepEqual(r.unknown, [], '역할 이름이 아닌 낱말 때문에 보내기가 막힘');
+  assert.equal(r.any, false);
+  assert.deepEqual(G.parseMentions('@전략팀장님 의견 줘', members).roleIds, ['strategy']);
+  assert.deepEqual(G.parseMentions('@리스크는 어떻게 봐?', members).roleIds, ['risk']);
 });
