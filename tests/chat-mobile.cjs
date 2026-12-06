@@ -7,7 +7,7 @@ const assert = require('assert/strict');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.json': 'application/json; charset=utf-8' };
 const SHOT_DIR = process.env.SCREENSHOT_DIR || '';
 
 function serve() {
@@ -52,6 +52,7 @@ async function main() {
   await context.route('https://cdn.jsdelivr.net/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
 
   const calls = { openai: [], gemini: [] };
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
   let aiDelay = 1200;
   await context.route('https://api.openai.com/**', async route => {
     calls.openai.push(JSON.parse(route.request().postData() || '{}'));
@@ -157,6 +158,128 @@ async function main() {
   const tokens = Number(first.max_completion_tokens || first.max_tokens);
   assert.ok(tokens > 0 && tokens <= 800, String(tokens));
   ok('짧은 답변 지시와 작은 max_tokens', 'max_tokens ' + tokens);
+
+  // 6-1) 이름·아이콘·PWA 메타가 브레인톡으로 바뀌었다
+  const brand = await page.evaluate(() => {
+    const q = sel => document.querySelector(sel);
+    return {
+      title: document.title,
+      appName: (q('meta[name="application-name"]') || {}).content || '',
+      apple: (q('meta[name="apple-mobile-web-app-title"]') || {}).content || '',
+      header: (q('.gc-title') || {}).textContent || '',
+      logo: (q('.gc-logo') || {}).getAttribute ? q('.gc-logo').getAttribute('src') : '',
+      logoWidth: q('.gc-logo') ? q('.gc-logo').naturalWidth : 0,
+      favicon: (q('link[rel="icon"]') || {}).getAttribute ? q('link[rel="icon"]').getAttribute('href') : '',
+      touch: (q('link[rel="apple-touch-icon"]') || {}).getAttribute ? q('link[rel="apple-touch-icon"]').getAttribute('href') : '',
+      manifest: (q('link[rel="manifest"]') || {}).getAttribute ? q('link[rel="manifest"]').getAttribute('href') : ''
+    };
+  });
+  assert.match(brand.title, /브레인톡/);
+  assert.equal(brand.appName, '브레인톡');
+  assert.equal(brand.apple, '브레인톡');
+  assert.match(brand.header.trim(), /브레인톡/);
+  assert.match(brand.logo, /assets\/braintalk-icon/);
+  assert.ok(brand.logoWidth > 0, '상단 로고 이미지를 불러오지 못했습니다');
+  assert.match(brand.favicon, /assets\/favicon\.png/);
+  assert.match(brand.touch, /assets\/apple-touch-icon\.png/);
+  assert.equal(brand.manifest, 'manifest.json');
+  const mf = await page.evaluate(async () => (await fetch('manifest.json')).json());
+  assert.equal(mf.name, '브레인톡');
+  assert.ok((mf.icons || []).some(i => /assets\/braintalk-icon-512\.png/.test(i.src)), JSON.stringify(mf.icons));
+  ok('이름·아이콘·PWA 메타가 브레인톡으로 바뀌었다', brand.header.trim() + ' / ' + brand.logo);
+
+  // 길게 누르기·스크롤 취소를 확인하려면 화면보다 대화가 길어야 한다.
+  await page.fill('#chatInput', '예산과 일정을 함께 정리해 줘');
+  await page.click('#btnChatSend');
+  await page.waitForFunction(() => !document.querySelector('#btnChatStop:not(.gc-hidden)'), null, { timeout: 20000 });
+  await page.waitForTimeout(250);
+
+  // 6-2) 길게 누르기: 420ms 넘게 누르면 메뉴가 열리고, 스크롤하면 열리지 않는다
+  const pressBubble = async (sel, holdMs) => {
+    const loc = page.locator(sel).last();
+    await loc.scrollIntoViewIfNeeded();
+    const b = await loc.boundingBox();
+    await loc.dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0, clientX: b.x + 20, clientY: b.y + 12 });
+    await page.waitForTimeout(holdMs);
+    await loc.dispatchEvent('pointerup', { pointerType: 'touch', isPrimary: true, button: 0, clientX: b.x + 20, clientY: b.y + 12 });
+  };
+  await pressBubble('.gc-row-me .gc-bubble', 520);
+  await page.waitForSelector('#msgAction:not(.gc-hidden)', { timeout: 2000 });
+  assert.equal(await page.isVisible('#btnMsgCopyAll'), true);
+  assert.equal(await page.isVisible('#btnMsgCopyPart'), true);
+  assert.equal(await page.isVisible('#btnMsgReply'), true);
+  ok('말풍선을 길게 누르면 전체 복사·부분 선택 복사·답장하기 메뉴가 열린다');
+  await page.click('#btnMsgActionClose');
+  assert.equal(await page.isHidden('#msgAction'), true);
+
+  // 스크롤하면 길게 누르기가 취소된다
+  const sb = await page.locator('.gc-row-me .gc-bubble').last().boundingBox();
+  await page.locator('.gc-row-me .gc-bubble').last().dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0, clientX: sb.x + 10, clientY: sb.y + 8 });
+  const moved = await page.evaluate(() => {
+    const box = document.querySelector('#chatMessages');
+    const before = box.scrollTop;
+    box.scrollTop = before > 20 ? before - 20 : before + 40;
+    return box.scrollTop !== before;
+  });
+  assert.ok(moved, '스크롤할 수 없는 화면입니다');
+  await page.waitForTimeout(520);
+  assert.equal(await page.isHidden('#msgAction'), true, '스크롤했는데 메뉴가 열렸습니다');
+  await page.locator('.gc-row-me .gc-bubble').last().dispatchEvent('pointerup', { pointerType: 'touch', isPrimary: true, button: 0 });
+  ok('스크롤하면 길게 누르기가 취소된다');
+
+  // 6-3) ··· 버튼 → 전체 복사 (클립보드 + 토스트)
+  await page.locator('.gc-row-me .gc-more').last().click();
+  await page.waitForSelector('#msgAction:not(.gc-hidden)');
+  const actionQuote = (await page.textContent('#msgActionQuote')).trim();
+  await page.click('#btnMsgCopyAll');
+  await page.waitForTimeout(150);
+  const copiedAll = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(copiedAll.trim(), actionQuote);
+  assert.match(await page.textContent('#toastContainer'), /복사했습니다/);
+  ok('전체 복사가 말풍선 글을 클립보드에 넣고 토스트를 띄운다', copiedAll.slice(0, 18) + '…');
+
+  // 6-4) 부분 선택 복사: 전용 시트에서 고른 부분만 복사된다
+  await page.locator('.gc-row-me .gc-more').last().click();
+  await page.waitForSelector('#msgAction:not(.gc-hidden)');
+  await page.click('#btnMsgCopyPart');
+  await page.waitForSelector('#selectCopyModal:not(.gc-hidden)');
+  const sheetText = await page.inputValue('#selectCopyText');
+  assert.equal(sheetText.trim(), actionQuote);
+  await page.evaluate(() => { const ta = document.querySelector('#selectCopyText'); ta.focus(); ta.setSelectionRange(0, 8); });
+  await page.waitForTimeout(80);
+  assert.match((await page.textContent('#selectCopyCount')).trim(), /8자/);
+  await page.click('#btnSelectCopySelection');
+  await page.waitForTimeout(150);
+  const copiedPart = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(copiedPart, sheetText.slice(0, 8));
+  assert.equal(await page.isHidden('#selectCopyModal'), true);
+  ok('부분 선택 복사로 고른 부분만 복사된다', copiedPart);
+
+  // 6-5) 답장하기: 입력창 위 인용 미리보기 → 전송하면 인용 블록과 프롬프트 맥락
+  const aiBubble = page.locator('.gc-row:not(.gc-row-me) .gc-bubble').first();
+  await aiBubble.scrollIntoViewIfNeeded();
+  const aiText = (await aiBubble.innerText()).trim();
+  await page.locator('.gc-row:not(.gc-row-me) .gc-more').first().click();
+  await page.waitForSelector('#msgAction:not(.gc-hidden)');
+  await page.click('#btnMsgReply');
+  await page.waitForSelector('#chatReplyBar:not(.gc-hidden)');
+  const replyBar = (await page.textContent('#chatReplyBar')).trim();
+  assert.match(replyBar, /에게 답장/);
+  assert.ok(replyBar.includes(aiText.slice(0, 8)), replyBar);
+  ok('답장하기를 고르면 입력창 위에 인용 미리보기가 뜬다', replyBar.slice(0, 24) + '…');
+
+  const openaiBeforeReply = calls.openai.length;
+  await page.fill('#chatInput', '그 기준으로 다음 단계만 정리해 줘');
+  await page.click('#btnChatSend');
+  await page.waitForFunction(() => !document.querySelector('#btnChatStop:not(.gc-hidden)'), null, { timeout: 20000 });
+  await page.waitForTimeout(200);
+  const quoteInMine = (await page.locator('.gc-row-me .gc-quote').last().innerText()).trim();
+  assert.ok(quoteInMine.includes(aiText.slice(0, 8)), quoteInMine);
+  assert.equal(await page.isHidden('#chatReplyBar'), true);
+  const replyPrompt = JSON.stringify(calls.openai.slice(openaiBeforeReply));
+  assert.ok(replyPrompt.includes('[답장 대상:'), '프롬프트에 답장 맥락이 없습니다');
+  assert.ok(replyPrompt.includes(aiText.slice(0, 8)), '프롬프트에 인용 원문이 없습니다');
+  ok('보낸 말에 인용 블록이 붙고 AI 프롬프트에도 [답장 대상]이 전달된다');
 
   // 동기화 서버 흉내.
   //  · syncOn: 로그인한 것처럼 pull/push에 답한다(pullData가 없으면 원격 없음).

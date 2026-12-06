@@ -5,6 +5,12 @@ const G = require('../chat-core.js');
 
 const members = G.defaultMembers(['gemini']);
 
+test('앱 이름은 브레인톡(BrainTalk)으로 한 곳에서 정한다', () => {
+  assert.equal(G.BRAND.name, '브레인톡');
+  assert.equal(G.BRAND.en, 'BrainTalk');
+  assert.match(G.buildMemberSystemPrompt({ roleId: 'pm' }), /브레인톡/);
+});
+
 test('기본 멤버는 전략팀장·리스크 검토·문장 에디터·실행 PM 4명이다', () => {
   assert.deepEqual(members.map(m => m.roleId), ['strategy', 'risk', 'editor', 'pm']);
 });
@@ -131,6 +137,42 @@ test('AI 글의 긴 하이픈·마크다운·챗봇 말투를 지운다', () => 
 test('긴 하이픈이 문장 끝에 오면 쉼표를 남기지 않는다', () => {
   assert.equal(G.tidy('결론은 하나—'), '결론은 하나');
   assert.equal(G.tidy('첫째—둘째'), '첫째, 둘째');
+});
+
+test('답장 대상은 프롬프트에 [답장 대상: 작성자 "원문"]으로 들어간다', () => {
+  const prompt = G.buildRoundPrompt({
+    member: { roleId: 'risk' },
+    topic: '캠페인 예산',
+    messages: [{ role: 'user', text: '예산 300만원으로 기획안을 다듬어 줘' }],
+    reply: { id: 'c1', role: 'ai', roleId: 'strategy', author: '전략팀장', text: '예산을 먼저 300만원으로 정하세요.' }
+  });
+  assert.ok(prompt.includes('[답장 대상: 전략팀장 "예산을 먼저 300만원으로 정하세요."]'), prompt);
+  assert.match(prompt, /이어받아 답한다/);
+  // 주제와 앞사람 발언도 그대로 남는다.
+  assert.match(prompt, /예산 300만원으로 기획안을 다듬어 줘/);
+});
+
+test('답장 대상이 없거나 비어 있으면 답장 줄을 넣지 않는다', () => {
+  const prompt = G.buildRoundPrompt({ member: { roleId: 'pm' }, topic: '다음 주 할 일' });
+  assert.doesNotMatch(prompt, /답장 대상/);
+  assert.equal(G.buildReplyLine(null), '');
+  assert.equal(G.buildReplyLine({ text: '   ' }), '');
+  assert.equal(G.normalizeReply(null), null);
+});
+
+test('저장된 인용은 모양을 다듬고, 작성자가 없으면 역할 이름을 쓴다', () => {
+  const r = G.normalizeReply({ id: 'm1', role: 'ai', roleId: 'editor', text: '  줄바꿈\n  포함  ' });
+  assert.equal(r.author, '문장 에디터');
+  assert.equal(r.text, '줄바꿈 포함');
+  assert.equal(r.role, 'ai');
+  assert.equal(G.normalizeReply({ role: 'user', text: '내 말' }).author, '나');
+  assert.equal(G.normalizeReply({ role: 'ai', roleId: '없는역할', text: 'x' }).author, '나');
+});
+
+test('긴 인용은 300자에서 줄이고 말줄임표를 붙인다', () => {
+  const line = G.buildReplyLine({ author: '나', text: 'x'.repeat(400) });
+  assert.ok(line.length < 340, String(line.length));
+  assert.match(line, /…"\]$/);
 });
 
 test('숫자 범위의 대시는 물결표로 바꾼다', () => {

@@ -8,7 +8,7 @@ const assert = require('assert/strict');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.json': 'application/json; charset=utf-8' };
 const SHOT_DIR = process.env.SCREENSHOT_DIR || '';
 
 function serve() {
@@ -498,6 +498,66 @@ async function main() {
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(over <= 1, `overflow ${over}px`);
     if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, '4-mobile.png'), fullPage: true });
+  });
+
+  await step('브레인톡: 이름·아이콘, 데스크톱 메뉴(전체 복사·부분 선택 복사·답장)', async () => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    // 앞 단계들이 키를 지웠을 수 있으므로 이 화면 확인에 필요한 키만 다시 심는다.
+    await page.evaluate(settings => {
+      localStorage.setItem('ai_consultant_studio_api_v4', JSON.stringify(settings));
+      localStorage.setItem('ai_tone_eraser_api_keys_local_v1', JSON.stringify({ keys: { openai: 'sk-test-dummy' }, persistKeys: true, updatedAt: Date.now() }));
+    }, API_SETTINGS);
+    await page.goto(base);
+    await page.waitForSelector('.gc-composer');
+    assert.match(await page.title(), /브레인톡/);
+    assert.match((await page.textContent('.gc-title')).trim(), /브레인톡/);
+    const logoInfo = await page.$eval('.gc-logo', el => ({ src: el.getAttribute('src'), w: el.naturalWidth }));
+    assert.match(logoInfo.src, /assets\/braintalk-icon/);
+    assert.ok(logoInfo.w > 0, '로고를 불러오지 못했습니다');
+
+    aiScript = [{ text: '예산은 300만원부터 정하고 나머지를 나누세요.' }];
+    await page.fill('#chatInput', '예산 300만원으로 캠페인 기획안을 다듬어 줘');
+    await page.click('#btnChatSend');
+    await page.waitForFunction(() => !document.querySelector('#btnChatStop:not(.gc-hidden)'), null, { timeout: 20000 });
+    await page.waitForTimeout(250);
+
+    // 우클릭 → 팝오버 메뉴
+    await page.locator('.gc-row-me .gc-bubble').last().click({ button: 'right' });
+    await page.waitForSelector('#msgAction:not(.gc-hidden)');
+    assert.equal(await page.$eval('#msgActionSheet', el => el.classList.contains('is-pop')), true, '데스크톱은 팝오버여야 합니다');
+    await page.click('#btnMsgCopyAll');
+    await page.waitForTimeout(150);
+    const clipAll = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(clipAll.trim(), '예산 300만원으로 캠페인 기획안을 다듬어 줘');
+    assert.match(await page.textContent('#toastContainer'), /복사했습니다/);
+
+    // ··· 버튼 → 부분 선택 복사
+    await page.locator('.gc-row:not(.gc-row-me) .gc-more').first().click();
+    await page.waitForSelector('#msgAction:not(.gc-hidden)');
+    await page.click('#btnMsgCopyPart');
+    await page.waitForSelector('#selectCopyModal:not(.gc-hidden)');
+    const sheetText = await page.inputValue('#selectCopyText');
+    await page.evaluate(() => { const ta = document.querySelector('#selectCopyText'); ta.focus(); ta.setSelectionRange(0, 5); });
+    await page.click('#btnSelectCopySelection');
+    await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), sheetText.slice(0, 5));
+    assert.equal(await page.isHidden('#selectCopyModal'), true);
+
+    // 답장하기 → 인용 블록 + 프롬프트 맥락
+    const aiText = (await page.locator('.gc-row:not(.gc-row-me) .gc-bubble').first().innerText()).trim();
+    await page.locator('.gc-row:not(.gc-row-me) .gc-more').first().click();
+    await page.click('#btnMsgReply');
+    await page.waitForSelector('#chatReplyBar:not(.gc-hidden)');
+    assert.match(await page.textContent('#chatReplyBar'), /에게 답장/);
+    aiScript = [{ text: '그 예산 기준으로는 채널 두 곳만 먼저 시험해 보세요.' }];
+    const beforeReply = calls.ai.length;
+    await page.fill('#chatInput', '그 예산 기준으로 다음 단계만 정리해 줘');
+    await page.click('#btnChatSend');
+    await page.waitForFunction(() => !document.querySelector('#btnChatStop:not(.gc-hidden)'), null, { timeout: 20000 });
+    await page.waitForTimeout(200);
+    assert.ok((await page.locator('.gc-row-me .gc-quote').last().innerText()).includes(aiText.slice(0, 8)), '인용 블록이 없습니다');
+    assert.ok(JSON.stringify(calls.ai.slice(beforeReply)).includes('[답장 대상:'), '프롬프트에 답장 맥락이 없습니다');
+    if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'braintalk-desktop.png'), fullPage: false });
   });
 
   await step('콘솔·페이지 오류 없음', async () => {
