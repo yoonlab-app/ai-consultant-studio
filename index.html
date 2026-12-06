@@ -304,6 +304,15 @@
       .gc-start-title { font-size: 26px; margin-top: 16px; }
       .gc-start-points { display: none; }
     }
+    /* 넓은 화면에서는 버튼을 화면 바닥이 아니라 소개 바로 아래에 둔다. */
+    @media (min-width: 700px) {
+      #viewStart { justify-content: center; padding-top: 40px; }
+      .gc-start-body { flex: 0 0 auto; padding: 0 0 26px; }
+      .gc-start-logo { width: 132px; height: 132px; border-radius: 38px; }
+      .gc-start-title { font-size: 34px; margin-top: 26px; }
+      .gc-start-sub { font-size: 16px; }
+      .gc-start-foot { max-width: 380px; }
+    }
 
     /* ===== v24 빈 방(새 대화) 화면 ===== */
     .gc-empty { margin: 2px auto 0; width: 100%; max-width: 480px; text-align: left; padding: 0; }
