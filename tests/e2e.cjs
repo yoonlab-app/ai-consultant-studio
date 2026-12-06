@@ -96,7 +96,8 @@ async function main() {
   };
 
   // ---------------------------------------------------------------- 키 없이
-  await page.goto(base);
+  // v22부터 메인 화면은 AI 단톡방입니다. 윤문 도구(AI 티 지우개)는 #eraser 화면입니다.
+  await page.goto(base + '#eraser');
   await step('첫 화면: 3개 용도 탭, 어드민 공지, 콘솔 오류 없음', async () => {
     await page.waitForSelector('[data-mode]');
     const tabs = await page.$$eval('[data-mode]', els => els.map(e => e.textContent.trim()));
