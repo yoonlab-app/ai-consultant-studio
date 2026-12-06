@@ -177,10 +177,12 @@
     .gc-actions { display: flex; align-items: center; gap: 8px; min-height: 30px; min-width: 0; }
     .gc-status { font-size: 11px; color: var(--gc-sub); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .gc-inputrow { display: flex; align-items: flex-end; gap: 8px; }
-    .gc-input { flex: 1; resize: none; border: 1px solid var(--gc-line); background: var(--gc-bg); color: var(--gc-ink); border-radius: 16px; padding: 11px 14px; font-size: 15px; line-height: 1.5; max-height: 140px; min-height: 46px; outline: none; font-family: inherit; }
+    .gc-input { flex: 1; resize: none; border: 1px solid var(--gc-line); background: var(--gc-bg); color: var(--gc-ink); border-radius: 16px; padding: 12px 14px; font-size: 15px; line-height: 1.35; height: 46px; max-height: 140px; min-height: 46px; outline: none; font-family: inherit; display: block; box-sizing: border-box; }
     .gc-input:focus { border-color: var(--gc-primary); box-shadow: 0 0 0 3px rgba(29,78,216,.12); }
-    .gc-input::placeholder { color: var(--gc-soft); }
-    @media (max-width: 768px) { .gc-input { font-size: 16px; } }
+    .gc-input::placeholder { color: var(--gc-soft); opacity: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    @media (max-width: 768px) { .gc-input { font-size: 16px; line-height: 1.25; padding: 12px 13px; } }
+    /* 휴대폰 폭에서는 입력창 아래 안내줄이 두 줄로 꺾이거나 잘리므로 숨긴다. */
+    @media (max-width: 640px) { .gc-hint { display: none; } }
     .gc-send { width: 46px; height: 46px; border-radius: 16px; border: none; background: var(--gc-primary); color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: 0 0 auto; box-shadow: 0 8px 18px -10px rgba(29,78,216,.9); }
     .gc-send:hover { background: var(--gc-primary-2); }
     .gc-send:disabled { opacity: .4; cursor: default; }
@@ -368,12 +370,12 @@
           <span id="chatStatus" class="gc-status"></span>
         </div>
         <div class="gc-inputrow">
-          <textarea id="chatInput" rows="1" spellcheck="false" aria-label="주제나 초안 입력" placeholder="주제나 초안을 붙여 넣으세요. @전략 처럼 부르면 그 AI만 답합니다." class="gc-input"></textarea>
+          <textarea id="chatInput" rows="1" spellcheck="false" aria-label="질문이나 초안 입력 (@이름으로 한 명만 부를 수 있습니다)" placeholder="질문이나 초안을 입력하세요" class="gc-input"></textarea>
           <button id="btnChatSend" type="button" class="gc-send" aria-label="보내기">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5" /><path d="M5 12l7-7 7 7" /></svg>
           </button>
         </div>
-        <p class="gc-hint">Enter로 보내고 Shift+Enter로 줄을 바꿉니다. 글과 AI 키는 이 브라우저에 저장됩니다.</p>
+        <p class="gc-hint">Enter로 보내고 Shift+Enter로 줄을 바꿉니다. @이름으로 부르면 그 AI만 답합니다.</p>
       </div>
     </div>
   </div>
@@ -1826,6 +1828,10 @@
       const BUSY_STATUS = [429, 502, 503, 504, 529];
       const RETRY_DELAYS = [500];
 
+      // 응답 대기 상한 — 이 시간 동안 글자 하나 안 오면 그만 기다리고 말풍선에 이유를 남깁니다.
+      // (테스트에서는 window.__AI_REPLY_TIMEOUT_MS 로 줄여 씁니다)
+      const REPLY_IDLE_MS = Math.max(1000, Number(globalThis.__AI_REPLY_TIMEOUT_MS) || 25000);
+
       function waitOrAbort(ms, signal) {
         return new Promise((resolve, reject) => {
           const stop = () => { clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')); };
@@ -2129,8 +2135,31 @@
         let text = '';
         let truncated = false;
         let streamFallback = false;   // 스트리밍이 끊겨 일반 요청으로 다시 받았는지
+
+        // 휴대폰 네트워크가 멈춘 상태에서는 fetch가 영영 끝나지 않는다.
+        // 그러면 말풍선이 '•••'로 남으므로, REPLY_IDLE_MS 동안 응답이 없으면 이 요청만 끊는다.
+        const guard = new AbortController();
+        let guardTimedOut = false;
+        let guardTimer = null;
+        const onUserAbort = () => guard.abort();
+        if (signal) {
+          if (signal.aborted) guard.abort();
+          else signal.addEventListener('abort', onUserAbort, { once: true });
+        }
+        const armGuard = () => {
+          if (guardTimer) clearTimeout(guardTimer);
+          guardTimer = setTimeout(() => { guardTimedOut = true; guard.abort(); }, REPLY_IDLE_MS);
+        };
+        const disarmGuard = () => {
+          if (guardTimer) clearTimeout(guardTimer);
+          guardTimer = null;
+          if (signal) signal.removeEventListener('abort', onUserAbort);
+        };
+        armGuard();
+
         const add = t => {
           if (!t) return;
+          armGuard();
           text += t;
           if (onDelta) onDelta(text, model);
         };
@@ -2138,14 +2167,16 @@
 
         // 스트리밍 요청. 응답이 일반 JSON이면(스트리밍 미지원 프록시 등) 한 번에 처리
         const request = async (url, headers, payload, onData) => {
+          const wrapped = d => { armGuard(); onData(d); };
           const send = body => fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...headers },
             body: JSON.stringify(body),
-            signal
+            signal: guard.signal
           });
           const tuned = applySpeed(providerId, model, speed, payload);
           let res = await send(tuned);
+          armGuard();
           for (let attempt = 0; !res.ok; attempt++) {
             const err = await res.json().catch(() => ({}));
             const raw = err?.error?.message || err?.message || (typeof err?.error === 'string' ? err.error : '') || res.statusText;
@@ -2158,9 +2189,9 @@
             throw Object.assign(new Error(buildFriendlyApiError(providerId, res.status, raw, reason)), { status: res.status, retryAfter: parseFloat((raw.match(/retry in ([\d.]+)\s*s/i) || [])[1]) || 0 });
           }
           if (/event-stream/i.test(res.headers.get('content-type') || '') && res.body) {
-            await readSse(res.body, onData);
+            await readSse(res.body, wrapped);
           } else {
-            onData(await res.json().catch(() => ({})));
+            wrapped(await res.json().catch(() => ({})));
           }
         };
 
@@ -2304,7 +2335,14 @@
           return { text: finalizeAiText(def.name, text, truncated), truncated: !!(truncated && text), model, groundingDropped, grounding: groundingMeta };
 
         } catch (err) {
-          if (err.name === 'AbortError') throw err;
+          if (err.name === 'AbortError') {
+            if (guardTimedOut) {
+              // 글자를 받다가 멈춘 경우: 받은 데까지 살리고 여기서 끝낸다.
+              if (text) return { text: finalizeAiText(def.name, text, truncated), truncated: !!(truncated && text), model, groundingDropped, grounding: groundingMeta };
+              throw new Error(`응답이 ${Math.round(REPLY_IDLE_MS / 1000)}초 넘게 오지 않아 기다리기를 멈췄습니다. 네트워크를 확인하고 다시 보내거나, 잠시 뒤 [한 바퀴 더]를 눌러 주세요.`);
+            }
+            throw err;
+          }
           const detail = String((err && err.message) || '알 수 없는 오류');
           const networkish = err instanceof TypeError
             || /failed to fetch|load failed|network|connection|terminated|body stream|offline|timed out/i.test(detail);
@@ -2320,6 +2358,8 @@
             throw new Error(`[네트워크 / CORS 차단 오류] 브라우저에서 ${def.name} 서버에 직접 접근하지 못했습니다. (원인: 인터넷 연결, 로컬 Ollama 미실행/CORS 미허용, 또는 해당 API의 브라우저 직접 호출 제한). Custom Endpoint 프록시를 사용하거나 [변환 프롬프트 복사]를 이용해 주세요.`);
           }
           throw err;
+        } finally {
+          disarmGuard();
         }
       }
 
@@ -3601,18 +3641,25 @@
         await Promise.allSettled(jobs.map(async job => {
           const member = job.member;
           const msg = job.msg;
+          let watchdog = null;
           try {
-            const res = await callAIProvider({
-              providerId: member.providerId,
-              model: member.model || undefined,
-              systemPrompt: GroupChat.buildMemberSystemPrompt(member),
-              messages: [{ role: 'user', content: GroupChat.buildRoundPrompt({ member: member, topic: topic, messages: history, mentioned: targets.length === 1 }) }],
-              signal: signal,
-              speed: 'fast',
-              maxTokens: 600,
-              onStatus: setChatStatus,
-              onDelta: full => updateChatBubble(msg.id, full)
-            });
+            const res = await Promise.race([
+              callAIProvider({
+                providerId: member.providerId,
+                model: member.model || undefined,
+                systemPrompt: GroupChat.buildMemberSystemPrompt(member),
+                messages: [{ role: 'user', content: GroupChat.buildRoundPrompt({ member: member, topic: topic, messages: history, mentioned: targets.length === 1 }) }],
+                signal: signal,
+                speed: 'fast',
+                maxTokens: 600,
+                onStatus: setChatStatus,
+                onDelta: full => { msg.text = full; if (msg.pending) updateChatBubble(msg.id, full); }
+              }),
+              // 이중 안전장치: 위 호출이 어떤 이유로도 끝나지 않으면 이 자리만 먼저 정리한다.
+              new Promise((_, reject) => {
+                watchdog = setTimeout(() => reject(new Error(`응답이 ${Math.round(REPLY_IDLE_MS / 1000)}초 넘게 오지 않아 기다리기를 멈췄습니다. 잠시 뒤 다시 보내 주세요.`)), REPLY_IDLE_MS + 5000);
+              })
+            ]);
             msg.text = GroupChat.tidy(res.text);
             msg.model = res.model || msg.model;
             msg.pending = false;
@@ -3625,22 +3672,35 @@
               aborted = true;
               return;
             }
-            // 한 명이 실패해도 다른 AI 답변은 그대로 남긴다.
+            // 한 명이 실패해도 다른 AI 답변은 그대로 남긴다. 중간까지 받은 말이 있으면 살린다.
             const why = String((err && err.message) || '알 수 없는 오류');
-            msg.text = '응답을 받지 못했습니다. ' + why;
+            const partial = String(msg.text || '').trim();
+            msg.text = partial
+              ? GroupChat.tidy(partial) + '\n\n(응답이 중간에 끊겨 여기까지만 받았습니다.)'
+              : '응답을 받지 못했습니다. ' + why;
             updateChatBubble(msg.id, msg.text);
           } finally {
+            if (watchdog) clearTimeout(watchdog);
             done += 1;
             if (!aborted) setChatStatus(done < jobs.length ? (jobs.length - done) + '명 더 답하는 중...' : '');
             saveChat();
           }
         }));
+        // 어떤 이유로든 끝나지 않은 자리가 남으면 '•••'를 지우고 이유를 남긴다.
+        let stuck = false;
+        chat.messages.forEach(m => {
+          if (!m.pending) return;
+          m.pending = false;
+          stuck = true;
+          if (!m.text) m.text = '응답을 받지 못했습니다. 잠시 뒤 다시 보내 주세요.';
+        });
         chat.controller = null;
         setChatRunning(false);
         saveChat();
         renderChat();
         chatScrollToBottom(true);
         if (aborted) showToast('답변을 멈췄습니다.', 'info');
+        else if (stuck) showToast('일부 AI가 응답하지 않았습니다. 말풍선 안내를 확인해 주세요.', 'error');
       }
 
       // [한 바퀴 더] 앞선 답변을 본 상태로 같은 멤버들이 한 번씩 더 말한다.
