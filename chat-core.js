@@ -239,10 +239,12 @@
     var found = [];
     var unknown = [];
     var all = false;
-    var re = /@([0-9A-Za-z가-힣_]+)/g;
+    // 멘션은 문자열 맨 앞이나 공백 바로 뒤에 온 @만 인정한다.
+    // youtube.com/@seungsang_lab 같은 URL 핸들이나 user@example.com 같은 주소 안의 @는 멘션이 아니다.
+    var re = /(^|\s)@([0-9A-Za-z가-힣_]+)/g;
     var m;
     while ((m = re.exec(t)) !== null) {
-      var token = String(m[1] || '').replace(/\s+/g, '').toLowerCase();
+      var token = String(m[2] || '').replace(/\s+/g, '').toLowerCase();
       if (!token) continue;
       if (token === '전체' || token === '모두' || token === '다들' || token === 'all' || token === 'everyone') { all = true; continue; }
       var inRoom = false;
@@ -264,7 +266,7 @@
           if (hitAny) { known = r.name; return true; }
           return false;
         });
-        var label = known || m[1];
+        var label = known || m[2];
         if (unknown.indexOf(label) === -1) unknown.push(label);
       }
     }
