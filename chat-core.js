@@ -84,14 +84,21 @@
   var DEFAULT_ROLE_IDS = ['strategy', 'risk', 'editor', 'pm'];
   var MAX_MEMBERS = 5;
 
+  // 기본 방은 한 엔진으로 몰지 않고 섞는다(요청: 전략=Gemini, 리스크=Claude, 에디터=GPT, 실행=DeepSeek).
+  // 키가 없는 엔진이어도 그대로 둔다. 이때는 화면에서 '키 없음'으로 알리고 [Gemini로] 한 번에 바꾸게 한다.
+  var DEFAULT_PROVIDERS = { strategy: 'gemini', risk: 'anthropic', editor: 'openai', pm: 'deepseek' };
+  var KNOWN_PROVIDERS = ['gemini', 'openai', 'anthropic', 'xai', 'deepseek', 'perplexity', 'openrouter', 'custom'];
+
   // ---------------------------------------------------------------------------
   // 2. 말하는 방식 (모든 참가자 공통)
   // ---------------------------------------------------------------------------
   var SPEAK_RULES = [
     '[말하는 방식]',
-    '- 한국어로만 말한다. 2~4문장. 인사, 자기소개, "좋은 질문입니다", "물론입니다" 같은 말은 쓰지 않는다.',
+    '- 카톡 단톡방처럼 핵심만 짧게, 2~3문장 150자 안팎으로 답한다. 길게 쓰면 읽지 않는다.',
+    '- 인사, 자기소개, "좋은 질문입니다", "물론입니다" 같은 말은 쓰지 않는다.',
     '- 첫 문장에 네가 하고 싶은 말의 결론을 놓는다.',
-    '- 바로 앞 발언을 한 번 짚고(동의할 점 하나 또는 반대할 점 하나), 네 관점의 새 내용을 보탠다. 같은 말을 반복하지 않는다.',
+    '- 앞선 발언에서 짚을 게 있으면 한 줄만 짚고 넘어간다. 같은 말을 반복하지 않는다.',
+    '- 긴 설명이 필요한 정리는 [최종안 합치기]가 맡는다. 너는 네 관점 한 가지만 굵게 말한다.',
     '- 긴 하이픈(—, –)을 쓰지 않는다. 쉼표나 문장 나누기로 바꾼다.',
     '- 마크다운 기호(**, ##, ```)와 목록 기호를 쓰지 않는다. 그냥 문장으로 쓴다.',
     '- 확인하지 않은 숫자, 회사 이름, 인용을 만들지 않는다. 모르면 모른다고 말한다.',
@@ -152,10 +159,10 @@
     if (topic) parts.push('[사용자가 올린 주제]\n' + clip(topic, 4000));
     if (transcript) parts.push('[지금까지 오간 말]\n' + transcript);
     parts.push('[지금 할 일]\n' +
-      '이제 "' + role.name + '" 차례다. ' +
+      '이제 "' + role.name + '" 차례다. 같은 방의 다른 AI들이 지금 동시에 각자 답을 쓰고 있다. ' +
       (transcript
-        ? '바로 앞 발언을 한 번 짚고, ' + role.name + '의 관점에서 새 내용을 2~4문장으로 말한다.'
-        : '아직 아무 말도 없었으니, 주제를 ' + role.name + '의 관점에서 2~4문장으로 첫 발언한다.') +
+        ? '위에 오간 말에서 짚을 게 있으면 한 줄만 짚고, ' + role.name + '의 관점에서 새 내용을 2~3문장 150자 안팎으로 말한다.'
+        : '아직 아무 말도 없었으니, 주제를 ' + role.name + '의 관점에서 2~3문장 150자 안팎으로 첫 발언한다.') +
       (o.mentioned ? ' 사용자가 너를 이름으로 불렀으니, 다른 참가자에게 넘기지 말고 네 답을 분명히 낸다.' : '') +
       '\n설명이나 머리말 없이 말할 내용만 쓴다.');
     return parts.join('\n\n');
@@ -268,6 +275,8 @@
   // ---------------------------------------------------------------------------
   // 7. 멤버 구성
   // ---------------------------------------------------------------------------
+  // 고른 엔진은 키가 없어도 그대로 둔다. 저장할 때 조용히 Gemini로 되돌리면
+  // 사용자 눈에는 "AI를 바꿨는데 안 바뀐다"로 보인다. 없는 엔진 이름만 걸러 낸다.
   function normalizeMembers(list, availableProviders) {
     var avail = Array.isArray(availableProviders) && availableProviders.length ? availableProviders : ['gemini'];
     var out = [];
@@ -275,11 +284,12 @@
     (Array.isArray(list) ? list : []).forEach(function (x) {
       if (!x || !ROLES[x.roleId] || seen[x.roleId]) return;
       seen[x.roleId] = true;
-      var providerId = avail.indexOf(x.providerId) !== -1 ? x.providerId : avail[out.length % avail.length];
+      var known = KNOWN_PROVIDERS.indexOf(x.providerId) !== -1;
+      var providerId = known ? x.providerId : avail[out.length % avail.length];
       out.push({
         roleId: x.roleId,
         providerId: providerId,
-        model: typeof x.model === 'string' ? x.model : ''
+        model: typeof x.model === 'string' ? x.model.slice(0, 80) : ''
       });
     });
     return out.slice(0, MAX_MEMBERS);
@@ -288,23 +298,26 @@
   function defaultMembers(availableProviders) {
     var avail = Array.isArray(availableProviders) && availableProviders.length ? availableProviders : ['gemini'];
     return DEFAULT_ROLE_IDS.map(function (roleId, i) {
-      return { roleId: roleId, providerId: avail[i % avail.length], model: '' };
+      var pref = DEFAULT_PROVIDERS[roleId];
+      return {
+        roleId: roleId,
+        providerId: KNOWN_PROVIDERS.indexOf(pref) !== -1 ? pref : avail[i % avail.length],
+        model: ''
+      };
     });
   }
 
-  // 역할은 그대로 두고, 사라진 프로바이더만 남아 있는 것으로 바꾼다.
+  // 예전 저장분 정리용. 이제는 normalizeMembers가 고른 엔진을 지키므로 그대로 쓴다.
   function repairMembers(list, availableProviders) {
-    var avail = Array.isArray(availableProviders) && availableProviders.length ? availableProviders : ['gemini'];
-    return normalizeMembers(list, avail).map(function (m, i) {
-      if (avail.indexOf(m.providerId) === -1) m.providerId = avail[i % avail.length];
-      return m;
-    });
+    return normalizeMembers(list, availableProviders);
   }
 
   var api = {
     ROLES: ROLES,
     ROLE_ORDER: ROLE_ORDER,
     DEFAULT_ROLE_IDS: DEFAULT_ROLE_IDS,
+    DEFAULT_PROVIDERS: DEFAULT_PROVIDERS,
+    KNOWN_PROVIDERS: KNOWN_PROVIDERS,
     MAX_MEMBERS: MAX_MEMBERS,
     SPEAK_RULES: SPEAK_RULES,
     FINAL_SYSTEM: FINAL_SYSTEM,

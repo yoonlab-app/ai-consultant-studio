@@ -86,12 +86,23 @@
       --gc-shadow: 0 1px 2px rgba(0,0,0,.35), 0 12px 26px -18px rgba(0,0,0,.8);
     }
     .gc-hidden { display: none !important; }
-    body.gc-chat-mode { overflow: hidden; height: 100dvh; display: flex; flex-direction: column; }
+    /* 아이폰 인앱 브라우저(Safari·카톡·인스타)는 하단 툴바가 화면을 덮습니다.
+       100dvh만 믿으면 입력창이 툴바에 가리므로, 실제 보이는 높이(--gc-app-height, JS가 visualViewport로 채움)를
+       먼저 쓰고 없을 때만 100dvh → 100vh 순으로 떨어집니다. */
+    body.gc-chat-mode {
+      overflow: hidden; display: flex; flex-direction: column;
+      height: 100vh; height: 100dvh; height: var(--gc-app-height, 100dvh);
+      min-height: -webkit-fill-available;
+    }
     body.gc-chat-mode #viewChat { flex: 1 1 auto; height: auto; min-height: 0; }
     body.gc-chat-mode #remoteNotice { flex: 0 0 auto; }
     #chatMemberChips { flex: none; }
 
-    #viewChat { height: 100dvh; display: flex; flex-direction: column; background: var(--gc-bg); color: var(--gc-ink); overflow: hidden; }
+    #viewChat {
+      height: 100vh; height: 100dvh; height: var(--gc-app-height, 100dvh);
+      min-height: -webkit-fill-available;
+      display: flex; flex-direction: column; background: var(--gc-bg); color: var(--gc-ink); overflow: hidden;
+    }
 
     .gc-header { flex: 0 0 auto; background: rgba(255,255,255,.86); backdrop-filter: blur(10px); border-bottom: 1px solid var(--gc-line); }
     .dark .gc-header { background: rgba(11,18,32,.86); }
@@ -118,7 +129,11 @@
     .gc-room { flex: 0 0 auto; border-bottom: 1px solid var(--gc-line); background: var(--gc-surface); }
     .gc-room-in { max-width: 760px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
     .gc-room-in::-webkit-scrollbar { display: none; }
-    .gc-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px 4px 4px; border-radius: 999px; background: var(--gc-surface-2); font-size: 11.5px; font-weight: 700; color: var(--gc-sub); white-space: nowrap; }
+    .gc-chip { appearance: none; border: none; cursor: pointer; font: inherit; display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px 4px 4px; border-radius: 999px; background: var(--gc-surface-2); font-size: 11.5px; font-weight: 700; color: var(--gc-sub); white-space: nowrap; }
+    .gc-chip:active { transform: translateY(1px); }
+    .gc-chip-engine { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: var(--gc-surface); border: 1px solid var(--gc-line); color: var(--gc-soft); }
+    .gc-chip-engine.is-missing { color: #92400E; border-color: #FDE68A; background: #FFFBEB; }
+    .dark .gc-chip-engine.is-missing { color: #FCD34D; border-color: rgba(253,230,138,.35); background: rgba(146,64,14,.18); }
     .gc-mini-av { width: 20px; height: 20px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 800; box-shadow: inset 0 1px 0 rgba(255,255,255,.8); }
     .gc-chip-add { border: 1px dashed var(--gc-line); background: transparent; color: var(--gc-sub); border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
     .gc-chip-add:hover { background: var(--gc-surface-2); }
@@ -156,8 +171,9 @@
     .gc-sample { border: 1px solid var(--gc-line); background: var(--gc-surface); color: var(--gc-ink); border-radius: 999px; padding: 8px 12px; font-size: 12px; font-weight: 700; cursor: pointer; }
     .gc-sample:hover { background: var(--gc-surface-2); }
 
-    .gc-composer { flex: 0 0 auto; border-top: 1px solid var(--gc-line); background: var(--gc-surface); padding-bottom: env(safe-area-inset-bottom); }
-    .gc-composer-in { max-width: 760px; margin: 0 auto; padding: 10px 16px 12px; display: flex; flex-direction: column; gap: 8px; }
+    /* 하단 안전 여백: 홈 인디케이터(env)에 20px을 더해, 툴바가 덮는 인앱 브라우저에서도 버튼이 잘리지 않게 한다. */
+    .gc-composer { flex: 0 0 auto; border-top: 1px solid var(--gc-line); background: var(--gc-surface); padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); }
+    .gc-composer-in { max-width: 760px; margin: 0 auto; padding: 10px 16px 10px; display: flex; flex-direction: column; gap: 8px; }
     .gc-actions { display: flex; align-items: center; gap: 8px; min-height: 30px; min-width: 0; }
     .gc-status { font-size: 11px; color: var(--gc-sub); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .gc-inputrow { display: flex; align-items: flex-end; gap: 8px; }
@@ -193,6 +209,10 @@
     .gc-member.is-on .gc-check { background: var(--gc-primary); border-color: var(--gc-primary); color: #fff; }
     .gc-selects { display: flex; gap: 6px; margin-left: 44px; flex-wrap: wrap; }
     .gc-select { font-size: 11px; padding: 5px 8px; border-radius: 9px; border: 1px solid var(--gc-line); background: var(--gc-surface); color: var(--gc-ink); max-width: 190px; }
+    .gc-keyless { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 0 44px; font-size: 11px; color: #92400E; }
+    .gc-keyless-acts { display: inline-flex; gap: 6px; }
+    .gc-keyless .gc-btn { padding: 4px 8px; font-size: 11px; border-radius: 9px; }
+    .dark .gc-keyless { color: #FCD34D; }
     .gc-warn { font-size: 11.5px; line-height: 1.6; color: #92400E; background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 12px; padding: 10px 12px; margin: 0 2px 10px; display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
     .dark .gc-warn { background: rgba(146,64,14,.18); border-color: rgba(253,230,138,.35); color: #FCD34D; }
     .gc-final-text { white-space: pre-wrap; font-size: 14px; line-height: 1.85; padding: 14px; border-radius: 14px; background: var(--gc-bg); border: 1px solid var(--gc-line); word-break: keep-all; overflow-wrap: anywhere; }
@@ -343,6 +363,7 @@
       <div class="gc-composer-in">
         <div class="gc-actions">
           <button id="btnChatFinal" type="button" class="gc-btn gc-btn-dark">최종안 합치기</button>
+          <button id="btnChatMore" type="button" class="gc-btn">한 바퀴 더</button>
           <button id="btnChatStop" type="button" class="gc-btn gc-hidden">멈추기</button>
           <span id="chatStatus" class="gc-status"></span>
         </div>
@@ -363,7 +384,7 @@
       <div class="gc-sheet-head">
         <div>
           <h2 id="memberTitle">단톡방 멤버</h2>
-          <p class="gc-sheet-sub">Gemini 키 하나로도 역할을 나눠 3~5명이 대화합니다. GPT·클로드 키가 있으면 역할마다 다른 AI를 붙일 수 있어요.</p>
+          <p class="gc-sheet-sub">역할마다 다른 AI를 붙일 수 있습니다. 키가 없는 AI도 그대로 고를 수 있고, 그 자리에서 바로 다른 AI로 바꿀 수 있어요.</p>
         </div>
         <button id="btnMemberClose" type="button" class="gc-x" aria-label="닫기">✕</button>
       </div>
@@ -3271,7 +3292,9 @@
 
       // 오래된 대화부터 빼서 한 번에 보내는 양(동기화 예산) 안에 맞춘다.
       function fitChatBudget(list) {
-        let out = (Array.isArray(list) ? list : []).filter(m => m && typeof m.text === 'string' && m.text.trim()).slice(-CHAT_MSG_LIMIT);
+        // 아직 답을 받는 중인 자리(pending)는 글자가 비어 있어도 버리지 않는다.
+        // 여기서 버리면 동시 호출 중인 말풍선이 화면에서 사라진다.
+        let out = (Array.isArray(list) ? list : []).filter(m => m && typeof m.text === 'string' && (m.text.trim() || m.pending === true)).slice(-CHAT_MSG_LIMIT);
         while (out.length > 1 && utf8Bytes(JSON.stringify(out)) > CHAT_SYNC_BYTES) out.shift();
         if (out.length === 1 && utf8Bytes(JSON.stringify(out)) > CHAT_SYNC_BYTES) {
           out = [Object.assign({}, out[0], { text: out[0].text.slice(0, 20000) })];
@@ -3307,6 +3330,15 @@
         writeJson(CHAT_DRAFT_KEY, String(chat.draft || ''));
       }
 
+      // 아이폰 인앱 브라우저는 100dvh도 하단 툴바를 포함해 계산하는 경우가 있다.
+      // 실제로 보이는 높이(visualViewport)를 CSS 변수로 넘겨 그 높이에 맞춘다.
+      function syncChatViewportHeight() {
+        const vv = window.visualViewport;
+        const h = Math.round((vv && vv.height) || window.innerHeight || 0);
+        if (!h) return;
+        document.documentElement.style.setProperty('--gc-app-height', h + 'px');
+      }
+
       function chatNearBottom() {
         const box = byId('chatMessages');
         if (!box) return true;
@@ -3327,9 +3359,14 @@
         chat.members.forEach(m => {
           const role = GroupChat.ROLES[m.roleId];
           if (!role) return;
-          const chip = document.createElement('span');
+          const on = chatProviderReady(m.providerId);
+          // 역할 이름 옆에 지금 붙은 AI를 그대로 보여 준다. 바꿔도 티가 안 나면 "못 바꾼다"로 보인다.
+          const chip = document.createElement('button');
+          chip.type = 'button';
           chip.className = 'gc-chip';
-          chip.title = role.name + ' · ' + chatMemberModelLabel(m) + (chatProviderReady(m.providerId) ? '' : ' (키 없음)');
+          chip.title = role.name + ' · ' + chatMemberModelLabel(m) + (on ? '' : ' (키 없음)') + ' · 눌러서 AI 바꾸기';
+          chip.setAttribute('aria-label', role.name + ' ' + chatProviderShort(m.providerId) + (on ? '' : ' 키 없음') + ', 눌러서 AI 바꾸기');
+          chip.addEventListener('click', () => openMembers());
           const av = document.createElement('span');
           av.className = 'gc-mini-av';
           av.textContent = role.glyph;
@@ -3339,12 +3376,19 @@
           const nm = document.createElement('span');
           nm.textContent = role.name;
           chip.appendChild(nm);
+          const en = document.createElement('span');
+          en.className = 'gc-chip-engine' + (on ? '' : ' is-missing');
+          en.textContent = chatProviderShort(m.providerId) + (on ? '' : ' 키없음');
+          chip.appendChild(en);
           box.appendChild(chip);
         });
         const sub = byId('chatHeadSub');
         if (sub) {
           sub.textContent = chat.members.length + '명 참여 중' + (ready.length ? ' · AI ' + ready.length + '개 연결' : ' · AI 키 필요');
         }
+        // 빈 화면 뱃지는 한 번 그려 두고 그대로 남아서, 멤버를 추가·삭제하면 숫자가 어긋났다.
+        const badge = byId('chatEmptyBadge');
+        if (badge) badge.textContent = chat.members.length + '명 참여 중';
       }
 
       function chatDots() {
@@ -3409,6 +3453,7 @@
         wrap.className = 'gc-empty';
         const badge = document.createElement('span');
         badge.className = 'gc-empty-badge';
+        badge.id = 'chatEmptyBadge';
         badge.textContent = chat.members.length + '명 참여 중';
         wrap.appendChild(badge);
         const h = document.createElement('h2');
@@ -3460,12 +3505,6 @@
         if (stick) chatScrollToBottom(true);
       }
 
-      function pushChatNote(text, isError) {
-        chat.messages.push({ id: chatNextId(), role: 'note', text: String(text || ''), at: Date.now(), noteError: !!isError });
-        saveChat();
-        renderChat();
-      }
-
       function setChatStatus(text) {
         const el = byId('chatStatus');
         if (el) el.textContent = text || '';
@@ -3476,9 +3515,11 @@
         const stop = byId('btnChatStop');
         const sendBtn = byId('btnChatSend');
         const finalBtn = byId('btnChatFinal');
+        const moreBtn = byId('btnChatMore');
         if (stop) stop.classList.toggle('gc-hidden', !on);
         if (sendBtn) sendBtn.disabled = !!on;
         if (finalBtn) finalBtn.disabled = !!on;
+        if (moreBtn) moreBtn.disabled = !!on;
         if (!on) setChatStatus('');
       }
 
@@ -3519,67 +3560,97 @@
         await runChatRound(targets, text);
       }
 
-      // 참여 AI가 순서대로 한 번씩 답한다. 앞사람 발언은 요청문에 넣어 이어받게 한다.
+      // 참여 AI가 한 번씩 답한다. 한 명씩 기다리면 4~5명이면 4~5배 걸리므로 동시에 보낸다(Promise.allSettled).
+      // 자리(placeholder)를 먼저 다 띄우고, 각자 응답이 오는 대로 그 자리를 스트리밍으로 채운다.
       async function runChatRound(targets, topic) {
+        if (!targets || !targets.length) return;
         setChatRunning(true);
         chat.controller = new AbortController();
         const signal = chat.controller.signal;
-        let aborted = false;
-        try {
-          for (let i = 0; i < targets.length; i++) {
-            if (signal.aborted) { aborted = true; break; }
-            const member = targets[i];
-            const role = GroupChat.ROLES[member.roleId] || GroupChat.ROLES.strategy;
-            if (!chatProviderReady(member.providerId)) {
-              pushChatNote(role.name + ': ' + AI_PROVIDERS[member.providerId].name + ' 키가 없어 답하지 못했습니다. [설정]에서 키를 넣거나 멤버에서 다른 AI로 바꿔 주세요.', true);
-              continue;
-            }
-            const msg = { id: chatNextId(), role: 'ai', roleId: member.roleId, providerId: member.providerId, model: member.model || '', text: '', at: Date.now(), pending: true };
-            chat.messages.push(msg);
-            renderChat();
-            chatScrollToBottom(true);
-            setChatStatus(role.name + ' 답하는 중...');
-            const history = chat.messages.filter(x => x.id !== msg.id);
-            try {
-              const res = await callAIProvider({
-                providerId: member.providerId,
-                model: member.model || undefined,
-                systemPrompt: GroupChat.buildMemberSystemPrompt(member),
-                messages: [{ role: 'user', content: GroupChat.buildRoundPrompt({ member: member, topic: topic, messages: history, mentioned: targets.length === 1 }) }],
-                signal: signal,
-                speed: 'fast',
-                maxTokens: 2048,
-                onStatus: setChatStatus,
-                onDelta: full => updateChatBubble(msg.id, full)
-              });
-              msg.text = GroupChat.tidy(res.text);
-              msg.model = res.model || msg.model;
-              msg.pending = false;
-            } catch (err) {
-              msg.pending = false;
-              if (err && err.name === 'AbortError') {
-                msg.text = msg.text ? GroupChat.tidy(msg.text) : '(답변을 멈췄습니다)';
-                saveChat();
-                renderChat();
-                aborted = true;
-                break;
-              }
-              const why = String((err && err.message) || '알 수 없는 오류');
-              chat.messages = chat.messages.filter(x => x.id !== msg.id);
-              pushChatNote(role.name + ' 응답을 받지 못했습니다. ' + why, true);
-              continue;
-            }
-            saveChat();
-            renderChat();
-            setChatStatus('');
+        // 이번 차례가 시작되기 전까지의 대화만 프롬프트에 담는다(동시에 쓰는 중인 말은 서로 못 본다).
+        const history = chat.messages.filter(m => !m.pending && m.role !== 'note');
+        const missing = targets
+          .filter(member => !chatProviderReady(member.providerId))
+          .map(member => GroupChat.ROLES[member.roleId].name + '(' + chatProviderShort(member.providerId) + ')');
+        if (missing.length) {
+          const text = missing.join(', ') + '는 키가 없어 이번 답변에서 빠졌습니다. [멤버]에서 다른 AI로 바꾸거나 [설정]에서 키를 넣어 주세요.';
+          const prev = chat.messages[chat.messages.length - 1];
+          // 같은 안내를 차례마다 또 쌓지 않는다.
+          if (!prev || prev.role !== 'note' || prev.text !== text) {
+            chat.messages.push({ id: chatNextId(), role: 'note', at: Date.now(), text: text });
           }
-        } finally {
+        }
+        const jobs = [];
+        targets.forEach(member => {
+          if (!chatProviderReady(member.providerId)) return;
+          const msg = { id: chatNextId(), role: 'ai', roleId: member.roleId, providerId: member.providerId, model: member.model || '', text: '', at: Date.now(), pending: true };
+          chat.messages.push(msg);
+          jobs.push({ member: member, role: GroupChat.ROLES[member.roleId] || GroupChat.ROLES.strategy, msg: msg });
+        });
+        saveChat();
+        renderChat();
+        chatScrollToBottom(true);
+        if (!jobs.length) {
           chat.controller = null;
           setChatRunning(false);
-          saveChat();
-          renderChat();
-          if (aborted) showToast('답변을 멈췄습니다.', 'info');
+          return;
         }
+        setChatStatus(jobs.length + '명이 동시에 답하는 중...');
+        let aborted = false;
+        let done = 0;
+        await Promise.allSettled(jobs.map(async job => {
+          const member = job.member;
+          const msg = job.msg;
+          try {
+            const res = await callAIProvider({
+              providerId: member.providerId,
+              model: member.model || undefined,
+              systemPrompt: GroupChat.buildMemberSystemPrompt(member),
+              messages: [{ role: 'user', content: GroupChat.buildRoundPrompt({ member: member, topic: topic, messages: history, mentioned: targets.length === 1 }) }],
+              signal: signal,
+              speed: 'fast',
+              maxTokens: 600,
+              onStatus: setChatStatus,
+              onDelta: full => updateChatBubble(msg.id, full)
+            });
+            msg.text = GroupChat.tidy(res.text);
+            msg.model = res.model || msg.model;
+            msg.pending = false;
+            updateChatBubble(msg.id, msg.text);
+          } catch (err) {
+            msg.pending = false;
+            if (err && err.name === 'AbortError') {
+              msg.text = msg.text ? GroupChat.tidy(msg.text) : '(답변을 멈췄습니다)';
+              updateChatBubble(msg.id, msg.text);
+              aborted = true;
+              return;
+            }
+            // 한 명이 실패해도 다른 AI 답변은 그대로 남긴다.
+            const why = String((err && err.message) || '알 수 없는 오류');
+            msg.text = '응답을 받지 못했습니다. ' + why;
+            updateChatBubble(msg.id, msg.text);
+          } finally {
+            done += 1;
+            if (!aborted) setChatStatus(done < jobs.length ? (jobs.length - done) + '명 더 답하는 중...' : '');
+            saveChat();
+          }
+        }));
+        chat.controller = null;
+        setChatRunning(false);
+        saveChat();
+        renderChat();
+        chatScrollToBottom(true);
+        if (aborted) showToast('답변을 멈췄습니다.', 'info');
+      }
+
+      // [한 바퀴 더] 앞선 답변을 본 상태로 같은 멤버들이 한 번씩 더 말한다.
+      function chatAnotherRound() {
+        if (chat.running) { showToast('지금 답하는 중입니다. 끝나면 눌러 주세요.', 'info'); return; }
+        const usable = chat.messages.filter(m => (m.role === 'user' || m.role === 'ai') && typeof m.text === 'string' && m.text.trim());
+        if (!usable.length) { showToast('먼저 주제나 초안을 올려 주세요.', 'info'); return; }
+        if (!chatAvailableProviders().length) { showToast('AI 키를 먼저 넣어 주세요.', 'info'); openApiModal(); return; }
+        const lastUser = chat.messages.slice().reverse().find(m => m.role === 'user');
+        runChatRound(chat.members, lastUser ? lastUser.text : '');
       }
 
       async function makeFinal() {
@@ -3638,6 +3709,7 @@
         if (eraser) {
           try { window.scrollTo(0, 0); } catch (e) {}
         } else {
+          syncChatViewportHeight();
           renderChat();
           requestAnimationFrame(() => chatScrollToBottom(true));
         }
@@ -3721,6 +3793,8 @@
               saveChat();
               renderMemberList();
               renderChatMembers();
+              renderChat();
+              showToast(role.name + ' → ' + chatProviderShort(prov.value) + (chatProviderReady(prov.value) ? '로 바꿨습니다.' : '로 바꿨습니다. 이 AI 키는 아직 없습니다.'), chatProviderReady(prov.value) ? 'success' : 'info');
             });
             const def = AI_PROVIDERS[member.providerId];
             const model = document.createElement('select');
@@ -3752,6 +3826,41 @@
             selects.appendChild(prov);
             selects.appendChild(model);
             row.appendChild(selects);
+            // 키가 없는 AI를 골랐을 때만 나오는 줄. 왜 답을 안 하는지 여기서 바로 알리고 한 번에 바꾸게 한다.
+            if (!chatProviderReady(member.providerId)) {
+              const ready = chatAvailableProviders();
+              const miss = document.createElement('div');
+              miss.className = 'gc-keyless';
+              const mt = document.createElement('span');
+              mt.textContent = chatProviderShort(member.providerId) + ' 키가 없습니다. 지금은 답하지 않습니다.';
+              miss.appendChild(mt);
+              const acts = document.createElement('span');
+              acts.className = 'gc-keyless-acts';
+              if (ready.length) {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'gc-btn gc-btn-primary';
+                b.textContent = chatProviderShort(ready[0]) + '로 바꾸기';
+                b.addEventListener('click', () => {
+                  member.providerId = ready[0];
+                  member.model = '';
+                  saveChat();
+                  renderMemberList();
+                  renderChatMembers();
+                  renderChat();
+                  showToast(role.name + ' → ' + chatProviderShort(ready[0]) + '로 바꿨습니다.', 'success');
+                });
+                acts.appendChild(b);
+              }
+              const kb = document.createElement('button');
+              kb.type = 'button';
+              kb.className = 'gc-btn';
+              kb.textContent = '키 넣기';
+              kb.addEventListener('click', () => { closeMembers(); openApiModal(); });
+              acts.appendChild(kb);
+              miss.appendChild(acts);
+              row.appendChild(miss);
+            }
           }
           list.appendChild(row);
         });
@@ -3794,12 +3903,14 @@
         saveChat();
         renderMemberList();
         renderChatMembers();
+        renderChat();
       }
 
       function bindChatEvents() {
         on('btnChatSend', 'click', () => sendChat());
         on('btnChatStop', 'click', () => { if (chat.controller) chat.controller.abort(); });
         on('btnChatFinal', 'click', () => makeFinal());
+        on('btnChatMore', 'click', () => chatAnotherRound());
         on('btnChatMembers', 'click', openMembers);
         on('btnChatSettings', 'click', () => openSettings());
         on('btnMemberClose', 'click', closeMembers);
@@ -3817,6 +3928,8 @@
           saveChat();
           renderMemberList();
           renderChatMembers();
+          renderChat();
+          showToast('기본 멤버 4명으로 되돌렸습니다.', 'success');
         });
         on('btnFinalClose', 'click', closeFinalSheet);
         on('finalModal', 'click', e => { if (e.target.id === 'finalModal') closeFinalSheet(); });
@@ -3856,6 +3969,18 @@
         const box = byId('chatMessages');
         if (box) box.addEventListener('scroll', () => { chatPinned = chatNearBottom(); });
         window.addEventListener('hashchange', routeFromHash);
+
+        // 키보드·툴바·회전으로 보이는 높이가 바뀌면 다시 맞춘다.
+        syncChatViewportHeight();
+        window.addEventListener('resize', syncChatViewportHeight);
+        window.addEventListener('orientationchange', () => setTimeout(syncChatViewportHeight, 120));
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener('resize', () => {
+            syncChatViewportHeight();
+            if (chatPinned) chatScrollToBottom(true);
+          });
+          window.visualViewport.addEventListener('scroll', syncChatViewportHeight);
+        }
       }
 
       function initChat() {

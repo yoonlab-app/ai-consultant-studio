@@ -4,9 +4,10 @@
   "description": "한국어 AI 티 지우개 (정적 페이지). 빌드 단계는 CSS 생성뿐입니다.",
   "scripts": {
     "build:css": "tailwindcss -c tailwind.config.js -i tailwind.input.css -o tailwind.css --minify",
-    "test": "node --test tests/*.test.js && node tests/e2e.cjs"
+    "test": "node --test tests/*.test.js && node tests/e2e.cjs && node tests/chat-mobile.cjs"
   },
   "devDependencies": {
+    "playwright": "^1.47.0",
     "tailwindcss": "3.4.17"
   }
 }
