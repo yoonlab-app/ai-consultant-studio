@@ -209,7 +209,9 @@
     t = t.replace(/```[a-zA-Z]*\n?/g, '').replace(/```/g, '');
     t = t.replace(/\*\*|__/g, '');
     t = t.replace(/^\s{0,3}#{1,6}\s*/gm, '');
-    // 긴 하이픈은 쉼표로 바꾸고, 문장 끝에 남은 쉼표는 지운다.
+    // 숫자 사이의 대시(3–5일, 10—20만 원)는 범위이므로 물결표로 바꾼다.
+    t = t.replace(/(\d)[ \t]*[—–][ \t]*(?=\d)/g, '$1~');
+    // 그 밖의 긴 하이픈은 쉼표로 바꾸고, 문장 끝에 남은 쉼표는 지운다.
     t = t.replace(/\s*[—–]\s*/g, ', ');
     t = t.replace(/,\s*,/g, ',').replace(/,\s*([.?!])/g, '$1').replace(/^\s*,\s*/gm, '');
     t = t.replace(/,[ \t]*$/gm, '');
@@ -233,6 +235,13 @@
     return out;
   }
 
+  // @전략님, @리스크는 처럼 이름 뒤에 붙는 호칭·조사. 이것 말고 다른 글자가 붙으면(@글로벌) 다른 말로 본다.
+  var MENTION_SUFFIX = /^(님|씨|아|야|은|는|이|가|을|를|도|만|의|께|에게|한테|께서|님께|님은|님이|님도)$/;
+  function aliasHit(alias, token) {
+    if (alias === token) return true;
+    return token.indexOf(alias) === 0 && MENTION_SUFFIX.test(token.slice(alias.length));
+  }
+
   function parseMentions(text, members) {
     var t = String(text || '');
     var list = Array.isArray(members) ? members : [];
@@ -240,7 +249,7 @@
     var unknown = [];
     var all = false;
     // 멘션은 문자열 맨 앞이나 공백 바로 뒤에 온 @만 인정한다.
-    // youtube.com/@seungsang_lab 같은 URL 핸들이나 user@example.com 같은 주소 안의 @는 멘션이 아니다.
+    // youtube.com/@example_channel 같은 URL 핸들이나 user@example.com 같은 주소 안의 @는 멘션이 아니다.
     var re = /(^|\s)@([0-9A-Za-z가-힣_]+)/g;
     var m;
     while ((m = re.exec(t)) !== null) {
@@ -252,22 +261,22 @@
         var role = ROLES[list[i].roleId];
         if (!role) continue;
         var aliases = aliasList(role);
-        var hit = aliases.some(function (a) { return a === token || a.indexOf(token) === 0 || token.indexOf(a) === 0; });
+        var hit = aliases.some(function (a) { return aliasHit(a, token); });
         if (!hit) continue;
         inRoom = true;
         if (found.indexOf(list[i].roleId) === -1) found.push(list[i].roleId);
       }
       if (!inRoom) {
-        // 방에 없는 역할을 부른 경우: 역할 이름이면 이름으로, 아니면 친 토큰 그대로 알려 준다.
+        // 방에 없는 역할을 부른 경우: 그 역할 이름을 알려 준다.
         var known = null;
         ROLE_ORDER.some(function (id) {
           var r = ROLES[id];
-          var hitAny = aliasList(r).some(function (a) { return a === token || a.indexOf(token) === 0 || token.indexOf(a) === 0; });
+          var hitAny = aliasList(r).some(function (a) { return aliasHit(a, token); });
           if (hitAny) { known = r.name; return true; }
           return false;
         });
-        var label = known || m[2];
-        if (unknown.indexOf(label) === -1) unknown.push(label);
+        // 역할 이름이 아닌 낱말(@글로벌, @홍길동)은 멘션이 아니라 그냥 글로 보고 모두에게 보낸다.
+        if (known && unknown.indexOf(known) === -1) unknown.push(known);
       }
     }
     if (all) found = list.map(function (x) { return x.roleId; });

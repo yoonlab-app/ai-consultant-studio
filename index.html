@@ -328,7 +328,7 @@
   </main>
 
   <footer class="max-w-6xl mx-auto px-4 pb-10 text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed">
-    붙여 넣은 글과 AI 키는 이 브라우저에 저장되고, 변환할 때는 내가 고른 AI 서버로 직접 보냅니다. Google 계정으로 기기 간 동기화를 켜면 작업 중인 글·작업 기록·AI 설정이 동기화 서버에도 저장됩니다. API 키는 AI 설정에서 따로 켠 경우에만 함께 저장됩니다. <button id="btnOpenChangelog" type="button" class="underline">업데이트 이력</button>
+    붙여 넣은 글, 단톡방 대화, AI 키는 이 브라우저에 저장되고, 변환하거나 단톡방에서 보낼 때는 내가 고른 AI 서버로 직접 보냅니다. Google 계정으로 기기 간 동기화를 켜면 작업 중인 글·작업 기록·단톡방 대화·AI 설정이 동기화 서버에도 저장됩니다. API 키는 AI 설정에서 따로 켠 경우에만 함께 저장됩니다. <button id="btnOpenChangelog" type="button" class="underline">업데이트 이력</button>
   </footer>
 
   </div><!-- /viewEraser -->
@@ -366,6 +366,7 @@
         <div class="gc-actions">
           <button id="btnChatFinal" type="button" class="gc-btn gc-btn-dark">최종안 합치기</button>
           <button id="btnChatMore" type="button" class="gc-btn">한 바퀴 더</button>
+          <button id="btnChatClear" type="button" class="gc-btn" title="대화를 비우고 새로 시작합니다">새 대화</button>
           <button id="btnChatStop" type="button" class="gc-btn gc-hidden">멈추기</button>
           <span id="chatStatus" class="gc-status"></span>
         </div>
@@ -506,7 +507,7 @@
           <h2 class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
             <span>AI 연결 설정</span>
           </h2>
-          <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">쓰던 AI가 있으면 그 키를 넣어도 됩니다. 키는 이 브라우저에만 저장되고 서버로 보내지지 않습니다.</p>
+          <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">쓰던 AI가 있으면 그 키를 넣어도 됩니다. 키는 이 브라우저에 저장됩니다. [API 키도 다른 기기와 동기화]를 켠 경우에만 동기화 서버에 함께 저장됩니다.</p>
         </div>
         <button id="btnCloseApiModal" type="button" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -1553,23 +1554,14 @@
         try { theme = localStorage.getItem(STORAGE_KEYS.THEME); } catch (e) {}
         if (theme) applyTheme(theme === 'dark');
 
-        // 단톡방: 이 기기의 대화와 받아 온 대화를 id로 합친다. 방 설정(멤버)은 더 최근에 저장한 쪽을 따른다.
+        // 단톡방: 이 기기의 대화와 받아 온 대화를 id로 합친다(mergeRemoteChat).
+        // AI가 답하는 중이면 받아 온 사본을 메모리에 보관했다가 답이 끝나면 합친다.
+        // (그대로 두면 답이 끝날 때 이 기기 대화만 저장해 다른 기기의 말이 지워진다.)
         try {
           const rc = readJson(CHAT_STORAGE_KEY, null);
-          if (rc && Array.isArray(rc.messages) && !chat.running) {
-            const map = new Map();
-            chat.messages.concat(rc.messages.map(normalizeChatMessage).filter(Boolean)).forEach(x => {
-              const cur = map.get(x.id);
-              if (!cur || (x.at || 0) >= (cur.at || 0)) map.set(x.id, x);
-            });
-            chat.messages = Array.from(map.values()).sort((a, b) => (a.at || 0) - (b.at || 0));
-            if (Number(rc.at) > Number(chat.savedAt || 0) && Array.isArray(rc.members)) {
-              const pool = chatAvailableProviders();
-              const next = GroupChat.normalizeMembers(rc.members, pool.length ? pool : ['gemini']);
-              if (next.length) chat.members = next;
-            }
-            saveChat();
-            renderChat();
+          if (rc && typeof rc === 'object') {
+            if (chat.running) chatRemotePending = rc;
+            else mergeRemoteChat(rc);
           }
         } catch (e) { console.warn('단톡방 합치기 실패:', e); }
       }
@@ -3273,10 +3265,12 @@
         running: false,
         controller: null,
         final: '',
-        savedAt: 0
+        savedAt: 0,
+        clearedAt: 0 // [새 대화]를 누른 시각. 이보다 오래된 말은 동기화로 받아도 되살리지 않는다.
       };
       let chatPinned = true;
       let chatDraftTimer = null;
+      let chatRemotePending = null; // 답하는 중에 받아 온 동기화 사본(끝나면 합친다)
 
       function chatAvailableProviders() {
         return PROVIDER_ORDER.filter(id => {
@@ -3348,8 +3342,9 @@
         const pool = avail.length ? avail : ['gemini'];
         if (data && typeof data === 'object') {
           chat.savedAt = Number(data.at) || 0;
+          chat.clearedAt = Number(data.clearedAt) || 0;
           if (Array.isArray(data.members)) chat.members = GroupChat.normalizeMembers(data.members, pool);
-          if (Array.isArray(data.messages)) chat.messages = data.messages.map(normalizeChatMessage).filter(Boolean).slice(-CHAT_MSG_LIMIT);
+          if (Array.isArray(data.messages)) chat.messages = data.messages.map(normalizeChatMessage).filter(m => m && m.at > chat.clearedAt).slice(-CHAT_MSG_LIMIT);
         }
         if (!chat.members.length) chat.members = GroupChat.defaultMembers(pool);
         chat.members = GroupChat.repairMembers(chat.members, pool);
@@ -3360,7 +3355,45 @@
       function saveChat() {
         chat.messages = fitChatBudget(chat.messages);
         chat.savedAt = Date.now();
-        writeJson(CHAT_STORAGE_KEY, { members: chat.members, messages: chat.messages, at: chat.savedAt });
+        writeJson(CHAT_STORAGE_KEY, { members: chat.members, messages: chat.messages, at: chat.savedAt, clearedAt: chat.clearedAt || 0 });
+      }
+
+      // 받아 온 단톡방 사본(rc)을 이 기기 대화와 id로 합친다. 방 설정(멤버)은 더 최근에 저장한 쪽을 따른다.
+      // 어느 기기든 [새 대화]를 눌렀다면 그 시각보다 오래된 말은 양쪽 모두에서 뺀다.
+      function mergeRemoteChat(rc) {
+        if (!rc || typeof rc !== 'object') return;
+        const clearedAt = Math.max(Number(chat.clearedAt) || 0, Number(rc.clearedAt) || 0);
+        const remote = Array.isArray(rc.messages) ? rc.messages.map(normalizeChatMessage).filter(Boolean) : [];
+        const map = new Map();
+        chat.messages.concat(remote).forEach(x => {
+          if (!x || !x.pending && (x.at || 0) <= clearedAt) return;
+          const cur = map.get(x.id);
+          if (!cur || (!cur.pending && (x.at || 0) >= (cur.at || 0))) map.set(x.id, x);
+        });
+        chat.clearedAt = clearedAt;
+        chat.messages = Array.from(map.values()).sort((a, b) => (a.at || 0) - (b.at || 0));
+        if (Number(rc.at) > Number(chat.savedAt || 0) && Array.isArray(rc.members)) {
+          const pool = chatAvailableProviders();
+          const next = GroupChat.normalizeMembers(rc.members, pool.length ? pool : ['gemini']);
+          if (next.length) chat.members = next;
+        }
+        saveChat();
+        renderChat();
+      }
+
+      // [새 대화] 방 설정(멤버)은 두고 대화만 비운다.
+      function clearChat() {
+        if (chat.running) { showToast('지금 답하는 중입니다. 끝나면 눌러 주세요.', 'info'); return; }
+        const doClear = () => {
+          chat.clearedAt = Date.now();
+          chat.messages = [];
+          chat.final = '';
+          saveChat();
+          renderChat();
+          showToast('새 대화를 시작합니다.', 'success');
+        };
+        if (!chat.messages.length) return;
+        openConfirmModal('새 대화', '지금 대화를 모두 지웁니다. 동기화된 다른 기기에서도 지워집니다. 계속할까요?', doClear);
       }
       function saveChatDraftSoon() {
         clearTimeout(chatDraftTimer);
@@ -3556,11 +3589,18 @@
         const sendBtn = byId('btnChatSend');
         const finalBtn = byId('btnChatFinal');
         const moreBtn = byId('btnChatMore');
+        const clearBtn = byId('btnChatClear');
         if (stop) stop.classList.toggle('gc-hidden', !on);
         if (sendBtn) sendBtn.disabled = !!on;
         if (finalBtn) finalBtn.disabled = !!on;
         if (moreBtn) moreBtn.disabled = !!on;
         if (!on) setChatStatus('');
+        if (clearBtn) clearBtn.disabled = !!on;
+        if (!on && chatRemotePending) {
+          const rc = chatRemotePending;
+          chatRemotePending = null;
+          try { mergeRemoteChat(rc); } catch (e) { console.warn('단톡방 합치기 실패:', e); }
+        }
       }
 
       function autoGrowChatInput() {
@@ -3971,6 +4011,7 @@
         on('btnChatStop', 'click', () => { if (chat.controller) chat.controller.abort(); });
         on('btnChatFinal', 'click', () => makeFinal());
         on('btnChatMore', 'click', () => chatAnotherRound());
+        on('btnChatClear', 'click', () => clearChat());
         on('btnChatMembers', 'click', openMembers);
         on('btnChatSettings', 'click', () => openSettings());
         on('btnMemberClose', 'click', closeMembers);
