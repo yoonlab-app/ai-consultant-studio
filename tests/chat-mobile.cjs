@@ -1,0 +1,182 @@
+// 아이폰 크기 화면에서 AI 단톡방을 눌러 보는 테스트
+// 실행: node tests/chat-mobile.cjs   (SCREENSHOT_DIR=<폴더>를 주면 스크린샷을 남깁니다)
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert/strict');
+const { chromium } = require('playwright');
+
+const ROOT = path.resolve(__dirname, '..');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
+const SHOT_DIR = process.env.SCREENSHOT_DIR || '';
+
+function serve() {
+  return new Promise(resolve => {
+    const server = http.createServer((req, res) => {
+      const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '') || 'index.html';
+      const file = path.join(ROOT, rel);
+      if (!file.startsWith(ROOT) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+      fs.createReadStream(file).pipe(res);
+    });
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+function sse(text) {
+  const pieces = text.match(/[\s\S]{1,30}/g) || [''];
+  return pieces.map((p, i) => 'data: ' + JSON.stringify({ choices: [{ delta: { content: p }, finish_reason: i === pieces.length - 1 ? 'stop' : null }] }) + '\n\n').join('') + 'data: [DONE]\n\n';
+}
+
+const API_SETTINGS = {
+  activeProvider: 'openai', persistKeys: true, schema: 7, speed: 'fast',
+  providers: {
+    openai: { apiKey: 'sk-test-dummy', model: 'gpt-6.2-sol', customModel: '', endpoint: '', temperature: 0.7, maxTokens: 32768 },
+    gemini: { apiKey: 'AIzaSyTestDummy1234567890abcdefghijklmn', model: 'gemini-3.8-flash', customModel: '', endpoint: '', temperature: 0.7, maxTokens: 32768 }
+  }
+};
+
+const ok = (name, extra) => console.log('ok    ' + name + (extra ? ' (' + extra + ')' : ''));
+
+async function main() {
+  const server = await serve();
+  const base = `http://127.0.0.1:${server.address().port}/`;
+  const browser = await chromium.launch();
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 3,
+    isMobile: true,
+    hasTouch: true,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+  });
+  await context.route('https://cdn.jsdelivr.net/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
+
+  const calls = { openai: [] };
+  await context.route('https://api.openai.com/**', async route => {
+    calls.openai.push(JSON.parse(route.request().postData() || '{}'));
+    await new Promise(r => setTimeout(r, 1200)); // 4명이 동시에 뜨는지 재려고 일부러 늦춘다
+    await route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse('핵심은 예산입니다. 먼저 300만원부터 정하고 나머지를 나누세요.') });
+  });
+  await context.route('https://generativelanguage.googleapis.com/**', async route => {
+    await new Promise(r => setTimeout(r, 1200));
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { parts: [{ text: '지표부터 정하세요. 확인할 숫자가 없으면 판단이 흔들립니다.' }] }, finishReason: 'STOP' }] }) });
+  });
+  await context.route('https://yoonlab-oauth.*.workers.dev/**', route => route.fulfill({ status: 401, contentType: 'application/json', body: '{}' }));
+
+  // 새로 고쳐도 다시 심지 않도록(키를 지우는 시나리오가 있다) 처음 한 번만 넣는다.
+  await context.addInitScript(settings => {
+    if (localStorage.getItem('__seeded')) return;
+    localStorage.setItem('__seeded', '1');
+    localStorage.setItem('ai_consultant_studio_api_v4', JSON.stringify(settings));
+  }, API_SETTINGS);
+
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  // 동기화 서버는 401로 흉내 내므로(로그인 전 상태) 그 401 소음은 뺀다.
+  page.on('console', m => { if (m.type() === 'error' && !/401 \(Unauthorized\)/.test(m.text())) errors.push(m.text()); });
+  await page.goto(base, { waitUntil: 'load' });
+  await page.waitForSelector('.gc-composer');
+
+  // 1) 헤더와 빈 화면 뱃지의 인원 수가 같아야 한다
+  const badge = (await page.textContent('#chatEmptyBadge')).trim();
+  const head = (await page.textContent('#chatHeadSub')).trim();
+  assert.equal(badge, '4명 참여 중', badge);
+  assert.ok(head.startsWith('4명 참여 중'), head);
+  ok('빈 화면 뱃지와 헤더의 인원 수가 같다', head);
+
+  // 2) 기본 멤버의 엔진이 섞여 있고, 칩에 그대로 보인다
+  const engines = await page.$$eval('.gc-chip-engine', els => els.map(e => e.textContent.trim()));
+  assert.equal(engines.length, 4, JSON.stringify(engines));
+  assert.ok(new Set(engines.map(e => e.split(' ')[0])).size >= 3, JSON.stringify(engines));
+  ok('기본 멤버 엔진이 섞여 있다', engines.join(' / '));
+
+  // 3) 하단 입력창·버튼이 화면 바닥에서 20px 이상 떠 있어야 한다(아이폰 하단 툴바 대비)
+  const gap = await page.evaluate(() => {
+    const send = document.querySelector('#btnChatSend').getBoundingClientRect();
+    return Math.round(window.innerHeight - send.bottom);
+  });
+  assert.ok(gap >= 18, '하단 여백이 ' + gap + 'px');
+  const composerPad = await page.evaluate(() => getComputedStyle(document.querySelector('.gc-composer')).paddingBottom);
+  assert.match(composerPad, /(2[0-9]|[3-9][0-9])px/);
+  ok('입력창·보내기 버튼이 화면 바닥에서 떨어져 있다', 'gap ' + gap + 'px, padding-bottom ' + composerPad);
+
+  // 4) 멤버 모달에서 AI 를 바꾸고 저장한 뒤, 새로 고쳐도 그대로여야 한다
+  await page.click('#btnChatMembers');
+  await page.waitForSelector('#memberModal:not(.gc-hidden)');
+  const riskRow = page.locator('.gc-member', { hasText: '리스크 검토' });
+  await riskRow.locator('select').first().selectOption('openai');
+  await page.waitForTimeout(150);
+  const savedProvider = await page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem('ai_group_chat_room_v1') || '{}');
+    return (d.members || []).find(m => m.roleId === 'risk').providerId;
+  });
+  assert.equal(savedProvider, 'openai');
+  await page.click('#btnMemberDone');
+  await page.waitForTimeout(200);
+  const chipAfter = await page.$$eval('.gc-chip', els => els.map(e => e.textContent.trim()));
+  assert.ok(chipAfter.some(t => t.includes('리스크 검토') && t.includes('OpenAI')), JSON.stringify(chipAfter));
+  ok('멤버 모달에서 AI 를 바꾸면 칩에 바로 보인다', chipAfter.join(' / '));
+
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.gc-composer');
+  await page.waitForTimeout(300);
+  const chipsReload = await page.$$eval('.gc-chip', els => els.map(e => e.textContent.trim()));
+  assert.ok(chipsReload.some(t => t.includes('리스크 검토') && t.includes('OpenAI')), JSON.stringify(chipsReload));
+  ok('새로 고쳐도 바꾼 AI 가 그대로 남는다');
+
+  // 5) 보내면 참여 AI 가 한 명씩이 아니라 동시에 호출된다
+  const before = calls.openai.length;
+  const started = Date.now();
+  await page.fill('#chatInput', '예산 300만원으로 캠페인 기획안을 다듬어 줘');
+  await page.click('#btnChatSend');
+  await page.waitForTimeout(400);
+  const during = calls.openai.length - before;
+  await page.waitForFunction(() => !document.querySelector('#btnChatStop:not(.gc-hidden)'), null, { timeout: 20000 });
+  const elapsed = Date.now() - started;
+  assert.ok(during >= 2, '동시에 뜬 호출 ' + during);
+  assert.ok(elapsed < 1900 * 2, elapsed + 'ms'); // 한 명씩이면 1.2초 x 인원수
+  const aiBubbles = await page.$$eval('.gc-col', els => els.filter(e => e.querySelector('.gc-engine')).length);
+  assert.ok(aiBubbles >= 3, '답변 수 ' + aiBubbles);
+  ok('여러 AI 를 동시에 호출한다', during + '건 동시, 총 ' + elapsed + 'ms');
+
+  // 6) 짧게 답하라고 시켰는지(프롬프트·max_tokens)
+  const first = calls.openai[before];
+  const body = JSON.stringify(first);
+  assert.match(body, /2~3문장/);
+  const tokens = Number(first.max_completion_tokens || first.max_tokens);
+  assert.ok(tokens > 0 && tokens <= 800, String(tokens));
+  ok('짧은 답변 지시와 작은 max_tokens', 'max_tokens ' + tokens);
+
+  // 7) 키가 하나도 없을 때: 보내면 설정 창이 열리고, 인원 수는 그대로 맞는다
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('ai_consultant_studio_api_v4') || '{}');
+    Object.keys(s.providers || {}).forEach(k => { s.providers[k].apiKey = ''; });
+    localStorage.setItem('ai_consultant_studio_api_v4', JSON.stringify(s));
+    localStorage.removeItem('ai_tone_eraser_api_keys_local_v1'); // 이 기기 키 사본도 지운다
+    sessionStorage.removeItem('ai_consultant_studio_api_v4');    // 같은 탭의 임시 사본도 지운다
+  });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('.gc-composer');
+  await page.waitForTimeout(300);
+  const headNoKey = (await page.textContent('#chatHeadSub')).trim();
+  assert.match(headNoKey, /명 참여 중 · AI 키 필요/);
+  const keyless = await page.$$eval('.gc-chip-engine.is-missing', els => els.length);
+  assert.equal(keyless, 4, String(keyless));
+  await page.fill('#chatInput', '키 없이 보내면?');
+  await page.click('#btnChatSend');
+  await page.waitForSelector('#apiModal:not(.hidden)', { timeout: 5000 });
+  ok('키가 없으면 보낼 때 AI 설정 창이 열린다', headNoKey);
+
+  if (SHOT_DIR) {
+    fs.mkdirSync(SHOT_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(SHOT_DIR, 'chat-mobile.png'), fullPage: false });
+  }
+
+  assert.deepEqual(errors, []);
+  ok('콘솔·페이지 오류 없음');
+  await browser.close();
+  server.close();
+}
+
+main().catch(err => { console.error('FAIL ', err && err.stack || err); process.exit(1); });

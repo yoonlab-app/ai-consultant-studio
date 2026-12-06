@@ -7,12 +7,20 @@ const members = G.defaultMembers(['gemini']);
 
 test('기본 멤버는 전략팀장·리스크 검토·문장 에디터·실행 PM 4명이다', () => {
   assert.deepEqual(members.map(m => m.roleId), ['strategy', 'risk', 'editor', 'pm']);
-  assert.ok(members.every(m => m.providerId === 'gemini'));
 });
 
-test('프로바이더가 여러 개면 역할마다 나눠 붙는다', () => {
-  const list = G.defaultMembers(['gemini', 'openai', 'anthropic']);
-  assert.deepEqual(list.map(m => m.providerId), ['gemini', 'openai', 'anthropic', 'gemini']);
+test('기본 멤버의 엔진은 한 곳으로 몰지 않고 섞인다', () => {
+  const list = G.defaultMembers(['gemini']);
+  assert.deepEqual(list.map(m => m.providerId), ['gemini', 'anthropic', 'openai', 'deepseek']);
+  assert.equal(new Set(list.map(m => m.providerId)).size, 4);
+});
+
+test('저장된 멤버의 엔진은 키가 없어도 그대로 둔다', () => {
+  const saved = [{ roleId: 'risk', providerId: 'anthropic', model: '' }];
+  assert.equal(G.normalizeMembers(saved, ['gemini'])[0].providerId, 'anthropic');
+  assert.equal(G.repairMembers(saved, ['gemini'])[0].providerId, 'anthropic');
+  // 없는 엔진 이름만 걸러 낸다.
+  assert.equal(G.normalizeMembers([{ roleId: 'risk', providerId: 'nope' }], ['gemini'])[0].providerId, 'gemini');
 });
 
 test('멤버는 5명을 넘지 않고, 없는 역할은 버린다', () => {
@@ -58,7 +66,7 @@ test('참가자 프롬프트에 역할과 말하는 규칙이 들어간다', () 
   const sys = G.buildMemberSystemPrompt({ roleId: 'risk', providerId: 'gemini' });
   assert.match(sys, /리스크 검토/);
   assert.match(sys, /긴 하이픈/);
-  assert.match(sys, /2~4문장/);
+  assert.match(sys, /2~3문장/);
 });
 
 test('차례 요청문에 주제와 앞사람 발언이 들어간다', () => {
