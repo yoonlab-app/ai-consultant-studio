@@ -62,6 +62,26 @@ test('멘션이 없으면 아무도 고르지 않는다', () => {
   assert.deepEqual(r.unknown, []);
 });
 
+test('URL 안의 @핸들은 멘션으로 잡지 않는다', () => {
+  const r = G.parseMentions('https://youtube.com/@seungsang_lab?si=abc123 이 영상 봐 줘', members);
+  assert.equal(r.any, false);
+  assert.deepEqual(r.roleIds, []);
+  assert.deepEqual(r.unknown, []);
+});
+
+test('이메일 주소의 @는 멘션으로 잡지 않는다', () => {
+  const r = G.parseMentions('user@example.com 으로 보내 줘', members);
+  assert.equal(r.any, false);
+  assert.deepEqual(r.roleIds, []);
+  assert.deepEqual(r.unknown, []);
+});
+
+test('URL과 진짜 멘션이 같이 있으면 멘션만 고른다', () => {
+  const r = G.parseMentions('https://youtube.com/@seungsang_lab 링크 보고 @전략 의견 줘', members);
+  assert.deepEqual(r.roleIds, ['strategy']);
+  assert.deepEqual(r.unknown, []);
+});
+
 test('참가자 프롬프트에 역할과 말하는 규칙이 들어간다', () => {
   const sys = G.buildMemberSystemPrompt({ roleId: 'risk', providerId: 'gemini' });
   assert.match(sys, /리스크 검토/);
