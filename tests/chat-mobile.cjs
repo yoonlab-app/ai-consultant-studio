@@ -573,6 +573,7 @@ async function main() {
   ok('[새 대화]는 대화만 비우고, 지운 말은 동기화로 되살아나지 않는다');
 
   // 7) 입력창: 플레이스홀더가 한 줄에 들어가고, 모바일에서는 안내줄을 숨긴다
+  await page.fill('#chatInput', ''); // 앞 단계에서 예시 카드를 눌러 채운 글을 비우고 플레이스홀더를 잰다
   const inputInfo = await page.evaluate(() => {
     const el = document.querySelector('#chatInput');
     const cs = getComputedStyle(el);
