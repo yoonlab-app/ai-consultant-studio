@@ -252,6 +252,69 @@
     .gc-quote b { display: block; font-size: 11px; font-weight: 800; opacity: .85; margin-bottom: 2px; }
     .gc-quote span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
+    /* ===== v26 기준표(판정) 모드 ===== */
+    .gc-modes { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .gc-mode {
+      appearance: none; display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
+      border: 1px solid var(--gc-line); background: var(--gc-surface); color: var(--gc-sub);
+      font: inherit; font-size: 12px; font-weight: 800; padding: 6px 11px; border-radius: 999px; cursor: pointer;
+      transition: background .12s ease, color .12s ease, border-color .12s ease;
+    }
+    .gc-mode:active { transform: translateY(1px); }
+    .gc-mode:focus-visible { outline: 2px solid var(--gc-primary); outline-offset: 2px; }
+    .gc-mode-dot { width: 7px; height: 7px; border-radius: 999px; background: currentColor; opacity: .28; }
+    .gc-mode.is-on { background: #E9EFFF; border-color: #C7D5FF; color: var(--gc-primary); }
+    .gc-mode.is-on .gc-mode-dot { opacity: 1; box-shadow: 0 0 0 3px rgba(29,78,216,.14); }
+    .dark .gc-mode.is-on { background: rgba(29,78,216,.24); border-color: rgba(147,175,255,.32); color: #BFD0FF; }
+    .gc-mode-hint { font-size: 11px; color: var(--gc-soft); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .gc-row-bench { display: block; }
+    .gc-bench {
+      width: 100%; box-sizing: border-box; border: 1px solid var(--gc-line); border-radius: 18px;
+      background: var(--gc-surface); box-shadow: var(--gc-shadow); overflow: hidden; cursor: pointer;
+      -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    }
+    .gc-row.is-action .gc-bench { box-shadow: 0 0 0 2px var(--gc-primary); }
+    .gc-bench-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px 8px 14px; border-bottom: 1px solid var(--gc-line); background: var(--gc-surface-2); }
+    .gc-bench-title { font-size: 12px; font-weight: 800; letter-spacing: -.01em; color: var(--gc-sub); }
+    .gc-bench-more { width: 26px; height: 26px; padding: 0 0 3px; border-radius: 9px; border: 1px solid var(--gc-line); background: var(--gc-surface); color: var(--gc-sub); font-size: 15px; font-weight: 800; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; opacity: .6; }
+    .gc-bench-more:hover, .gc-bench-more:focus-visible { opacity: .95; }
+    .gc-bench-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+    .gc-bench-score-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+    .gc-bench-score { display: flex; align-items: baseline; gap: 3px; font-variant-numeric: tabular-nums; }
+    .gc-bench-score b { font-size: 30px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+    .gc-bench-score span { font-size: 12px; font-weight: 700; color: var(--gc-soft); }
+    .gc-bench-grade { font-size: 11px; font-weight: 800; padding: 4px 9px; border-radius: 999px; background: var(--gc-surface-2); color: var(--gc-sub); white-space: nowrap; }
+    .gc-bench-grade.tone-good { background: #E9F2EC; color: #166534; }
+    .gc-bench-grade.tone-ok { background: #E9EFFF; color: #1D4ED8; }
+    .gc-bench-grade.tone-warn { background: #FDF3E3; color: #92400E; }
+    .gc-bench-grade.tone-bad { background: #FEF3F2; color: #B42318; }
+    .dark .gc-bench-grade.tone-good { background: rgba(22,101,52,.25); color: #86EFAC; }
+    .dark .gc-bench-grade.tone-ok { background: rgba(29,78,216,.25); color: #BFD0FF; }
+    .dark .gc-bench-grade.tone-warn { background: rgba(146,64,14,.25); color: #FCD34D; }
+    .dark .gc-bench-grade.tone-bad { background: rgba(180,35,24,.22); color: #FCA5A5; }
+    .gc-bench-bar { height: 6px; border-radius: 999px; background: var(--gc-surface-2); overflow: hidden; }
+    .gc-bench-bar i { display: block; height: 100%; border-radius: 999px; background: var(--gc-primary); }
+    .gc-bench-bar i.tone-good { background: #16A34A; }
+    .gc-bench-bar i.tone-warn { background: #D97706; }
+    .gc-bench-bar i.tone-bad { background: #DC2626; }
+    .gc-bench-verdict { font-size: 13.5px; line-height: 1.65; font-weight: 600; word-break: keep-all; }
+    .gc-bench-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .gc-bench-metric { background: var(--gc-bg); border: 1px solid var(--gc-line); border-radius: 12px; padding: 8px 10px; min-width: 0; }
+    .gc-bench-metric span { display: block; font-size: 10.5px; font-weight: 700; color: var(--gc-soft); }
+    .gc-bench-metric b { display: block; font-size: 13px; font-weight: 800; margin-top: 2px; word-break: keep-all; }
+    .gc-bench-label { font-size: 10.5px; font-weight: 800; color: var(--gc-soft); }
+    .gc-bench-risks { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+    .gc-bench-risks li { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.55; word-break: keep-all; }
+    .gc-bench-risks i { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 1px; border-radius: 999px; background: #FEF3F2; color: #B42318; font-size: 10px; font-weight: 800; font-style: normal; display: flex; align-items: center; justify-content: center; }
+    .dark .gc-bench-risks i { background: rgba(180,35,24,.22); color: #FCA5A5; }
+    .gc-bench-act { border-radius: 12px; background: #F1F5FF; border: 1px solid #DCE5FF; padding: 9px 11px; }
+    .dark .gc-bench-act { background: rgba(29,78,216,.16); border-color: rgba(147,175,255,.28); }
+    .gc-bench-act span { font-size: 10.5px; font-weight: 800; color: var(--gc-primary); }
+    .dark .gc-bench-act span { color: #BFD0FF; }
+    .gc-bench-act p { font-size: 13px; font-weight: 700; line-height: 1.55; margin-top: 2px; word-break: keep-all; }
+    .gc-bench-pending { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--gc-sub); }
+
     #msgAction { position: fixed; inset: 0; z-index: 70; }
     .gc-act-backdrop { position: absolute; inset: 0; background: rgba(2,6,23,.42); backdrop-filter: blur(2px); }
     /* 데스크톱은 작은 카드만 띄우고 화면은 어둡게 하지 않는다. 바깥을 누르면 닫힌다. */
@@ -501,6 +564,14 @@
             <span id="chatReplyText" class="gc-replybar-text"></span>
           </div>
           <button id="btnCancelReply" type="button" class="gc-replybar-x" aria-label="답장 취소">✕</button>
+        </div>
+        <div class="gc-modes">
+          <button id="btnBenchMode" type="button" class="gc-mode" aria-pressed="false" title="켜면 AI들이 각자 냉정하게 검토한 뒤, 점수·공수·견적·리스크를 기준표 한 장으로 찍어 줍니다">
+            <span aria-hidden="true">📊</span>
+            <span>기준표</span>
+            <span class="gc-mode-dot" aria-hidden="true"></span>
+          </button>
+          <span id="benchModeHint" class="gc-mode-hint"></span>
         </div>
         <div class="gc-actions">
           <button id="btnChatFinal" type="button" class="gc-btn gc-btn-dark">최종안 합치기</button>
@@ -1300,8 +1371,26 @@
       const CHUNK_SIZE = 2500;
       const MAX_CONTINUATIONS = 3;
 
-      const APP_VERSION = 'v24';
+      const APP_VERSION = 'v26';
       const APP_CHANGELOG = [
+        {
+          version: 'v26',
+          title: '기준표 모드 · 무엇이 얼마인지 찍어 줍니다',
+          items: [
+            '입력창 위 [📊 기준표]를 켜면, AI들이 각자 검토한 뒤 점수·공수·견적·리스크를 기준표 카드 한 장으로 찍어 줍니다.',
+            '카드에는 종합 점수(0~100)와 한 줄 총평, 적정 공수와 적정 견적, 치명적 리스크 3가지, 1순위 액션이 담깁니다.',
+            '견적이 아닌 기획·콘텐츠 안건은 예상 제작 시간과 기대 가치·효율로 자동으로 바뀝니다.',
+            '기준표 카드도 길게 누르거나 ··· 버튼으로 전체 복사·부분 복사할 수 있습니다. 모드를 끄면 기존 단톡방 그대로입니다.'
+          ]
+        },
+        {
+          version: 'v25',
+          title: '같은 AI 여러 명도 한 번에 받기 · 응답 대기 40초',
+          items: [
+            '같은 엔진을 쓰는 AI가 둘 이상이면 호출을 한 번으로 모아, 말풍선이 훨씬 빨리 채워집니다.',
+            '응답 대기 시간을 25초에서 40초로 늘려, 긴 답변도 중간에 잘리지 않습니다.'
+          ]
+        },
         {
           version: 'v24',
           title: '시작하기 화면 · 상단 고정 · 로고 새로고침',
@@ -3467,6 +3556,8 @@
         '거래처에 보낼 메일 초안을 다듬어 줘',
         '이번 주에 할 일을 순서대로 정리해 줘'
       ];
+      // 기준표 모드: 켜 두면 답변이 끝난 뒤 판정표(점수·공수·견적·리스크)를 한 장 더 뽑는다.
+      const CHAT_BENCH_KEY = 'ai_group_chat_bench_v1';
 
       const chat = {
         members: [],
@@ -3482,6 +3573,7 @@
       let chatPinned = true;
       let chatDraftTimer = null;
       let chatActionId = '';    // 지금 메뉴를 연 말풍선 id
+      let chatBenchOn = false;  // 기준표 모드 토글(이 기기 저장)
       let chatLongPress = null; // 길게 누르기 감시(420ms)
       let chatActionOpenedAt = 0; // 길게 누른 손을 뗀 직후 배경 클릭으로 바로 닫히지 않게 하는 시각
       let chatRemotePending = null; // 답하는 중에 받아 온 동기화 사본(끝나면 합친다)
@@ -3517,10 +3609,30 @@
         return pad(d.getHours()) + ':' + pad(d.getMinutes());
       }
 
+      // 저장·동기화에서 온 기준표 값도 믿지 않고 모양을 맞춘다. 쓸 값이 없으면 null.
+      function normalizeBench(x) {
+        if (!x || typeof x !== 'object') return null;
+        const num = Number(x.score);
+        const text = v => (typeof v === 'string' ? v.slice(0, 160) : '');
+        const out = {
+          score: isFinite(num) && x.score != null ? Math.max(0, Math.min(100, Math.round(num))) : null,
+          verdict: text(x.verdict),
+          kind: x.kind === 'content' ? 'content' : 'quote',
+          effortLabel: text(x.effortLabel),
+          effortValue: text(x.effortValue),
+          valueLabel: text(x.valueLabel),
+          valueValue: text(x.valueValue),
+          risks: Array.isArray(x.risks) ? x.risks.filter(r => typeof r === 'string' && r.trim()).slice(0, 3).map(r => r.slice(0, 120)) : [],
+          action: text(x.action)
+        };
+        if (out.score == null && !out.verdict && !out.risks.length && !out.action) return null;
+        return out;
+      }
+
       // 저장·동기화에서 온 값도 믿지 않고 모양을 맞춘다.
       function normalizeChatMessage(x) {
         if (!x || typeof x !== 'object') return null;
-        const role = x.role === 'user' ? 'user' : (x.role === 'note' ? 'note' : 'ai');
+        const role = x.role === 'user' ? 'user' : (x.role === 'note' ? 'note' : (x.role === 'bench' ? 'bench' : 'ai'));
         const text = typeof x.text === 'string' ? x.text.slice(0, CHAT_TEXT_LIMIT) : '';
         if (!text.trim()) return null;
         const out = {
@@ -3535,6 +3647,12 @@
           out.model = typeof x.model === 'string' ? x.model.slice(0, 80) : '';
         }
         if (role === 'note' && x.noteError === true) out.noteError = true;
+        if (role === 'bench') {
+          const bench = normalizeBench(x.bench);
+          // 기준표 데이터가 없으면(중간에 새로고침된 자리 등) 판정표가 아니라 안내 줄로 보여 준다.
+          if (bench) out.bench = bench;
+          else out.role = 'note';
+        }
         const reply = GroupChat.normalizeReply(x.replyTo);
         if (reply) out.replyTo = reply;
         return out;
@@ -3566,6 +3684,8 @@
         chat.members = GroupChat.repairMembers(chat.members, pool);
         const d = readJson(CHAT_DRAFT_KEY, '');
         chat.draft = typeof d === 'string' ? d : '';
+        // 기준표 모드는 이 기기에서만 기억한다(방 설정과 다른 기기 설정을 건드리지 않게).
+        chatBenchOn = readJson(CHAT_BENCH_KEY, false) === true;
       }
 
       function saveChat() {
@@ -3650,6 +3770,28 @@
         if (!box) return;
         if (!force && !chatPinned) return;
         box.scrollTop = box.scrollHeight;
+      }
+
+      // 기준표 토글과 안내문. 켜짐 상태는 색과 점으로만 알린다(글자가 늘어나지 않게).
+      function renderBenchMode() {
+        const btn = byId('btnBenchMode');
+        const hint = byId('benchModeHint');
+        if (btn) {
+          btn.classList.toggle('is-on', chatBenchOn === true);
+          btn.setAttribute('aria-pressed', chatBenchOn === true ? 'true' : 'false');
+        }
+        if (hint) hint.textContent = chatBenchOn
+          ? '켜짐 · 답변 뒤 기준표 출력'
+          : '점수·견적·리스크를 한 장으로';
+      }
+
+      function toggleBenchMode() {
+        chatBenchOn = chatBenchOn !== true;
+        writeJson(CHAT_BENCH_KEY, chatBenchOn);
+        renderBenchMode();
+        showToast(chatBenchOn
+          ? '기준표 모드를 켰습니다. 답변이 끝나면 판정표를 뽑습니다.'
+          : '기준표 모드를 껐습니다.', 'info');
       }
 
       function renderChatMembers() {
@@ -3776,8 +3918,146 @@
         return box;
       }
 
+      // ===== 기준표 카드 (📊 브레인톡 기준표) =====
+      // 말풍선 대신 한 장짜리 카드로 띄운다. 카드 안의 ··· 버튼과 길게 누르기가 같은 메뉴를 연다.
+      function chatBenchEl(m) {
+        const row = document.createElement('div');
+        row.className = 'gc-row gc-row-bench';
+        row.id = 'msg-' + m.id;
+        const card = document.createElement('div');
+        card.className = 'gc-bench';
+        card.setAttribute('data-msg-id', m.id);
+        card.setAttribute('role', 'group');
+        card.setAttribute('aria-label', '브레인톡 기준표');
+
+        const head = document.createElement('div');
+        head.className = 'gc-bench-head';
+        const title = document.createElement('span');
+        title.className = 'gc-bench-title';
+        title.textContent = '📊 브레인톡 기준표';
+        head.appendChild(title);
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'gc-bench-more';
+        more.setAttribute('data-msg-id', m.id);
+        more.setAttribute('aria-label', '기준표 메뉴(전체 복사·부분 복사)');
+        more.textContent = '···';
+        more.addEventListener('click', ev => {
+          ev.stopPropagation();
+          openMsgAction(m.id, more.getBoundingClientRect());
+        });
+        head.appendChild(more);
+        card.appendChild(head);
+
+        const body = document.createElement('div');
+        body.className = 'gc-bench-body';
+        if (m.benchPending || !m.bench) {
+          const pending = document.createElement('div');
+          pending.className = 'gc-bench-pending';
+          pending.appendChild(chatDots());
+          const tx = document.createElement('span');
+          tx.textContent = '대화를 읽고 기준표를 뽑는 중입니다';
+          pending.appendChild(tx);
+          body.appendChild(pending);
+        } else {
+          appendBenchBody(body, m.bench);
+        }
+        card.appendChild(body);
+        row.appendChild(card);
+        return row;
+      }
+
+      function benchLine(kind, text) {
+        const p = document.createElement('p');
+        if (kind) p.className = kind;
+        p.textContent = text;
+        return p;
+      }
+
+      function appendBenchBody(body, b) {
+        const grade = GroupChat.benchGrade(b.score);
+        if (b.score != null) {
+          const row = document.createElement('div');
+          row.className = 'gc-bench-score-row';
+          const score = document.createElement('div');
+          score.className = 'gc-bench-score';
+          const num = document.createElement('b');
+          num.textContent = String(b.score);
+          const unit = document.createElement('span');
+          unit.textContent = '/ 100';
+          score.appendChild(num);
+          score.appendChild(unit);
+          row.appendChild(score);
+          if (grade.label) {
+            const badge = document.createElement('span');
+            badge.className = 'gc-bench-grade tone-' + grade.tone;
+            badge.textContent = grade.label;
+            row.appendChild(badge);
+          }
+          body.appendChild(row);
+          const bar = document.createElement('div');
+          bar.className = 'gc-bench-bar';
+          bar.setAttribute('role', 'img');
+          bar.setAttribute('aria-label', '종합 점수 ' + b.score + '점');
+          const fill = document.createElement('i');
+          fill.className = 'tone-' + grade.tone;
+          fill.style.width = Math.max(2, Math.min(100, Number(b.score))) + '%';
+          bar.appendChild(fill);
+          body.appendChild(bar);
+        }
+        if (b.verdict) body.appendChild(benchLine('gc-bench-verdict', b.verdict));
+        if (b.effortValue || b.valueValue) {
+          const grid = document.createElement('div');
+          grid.className = 'gc-bench-metrics';
+          [[b.effortLabel, b.effortValue], [b.valueLabel, b.valueValue]].forEach(pair => {
+            if (!pair[1]) return;
+            const cell = document.createElement('div');
+            cell.className = 'gc-bench-metric';
+            const k = document.createElement('span');
+            k.textContent = pair[0] || '';
+            const v = document.createElement('b');
+            v.textContent = pair[1];
+            cell.appendChild(k);
+            cell.appendChild(v);
+            grid.appendChild(cell);
+          });
+          body.appendChild(grid);
+        }
+        if (b.risks && b.risks.length) {
+          const wrap = document.createElement('div');
+          const label = document.createElement('div');
+          label.className = 'gc-bench-label';
+          label.textContent = '치명적 리스크 ' + b.risks.length + '가지';
+          wrap.appendChild(label);
+          const list = document.createElement('ol');
+          list.className = 'gc-bench-risks';
+          b.risks.forEach((text, i) => {
+            const li = document.createElement('li');
+            const num = document.createElement('i');
+            num.textContent = String(i + 1);
+            const tx = document.createElement('span');
+            tx.textContent = text;
+            li.appendChild(num);
+            li.appendChild(tx);
+            list.appendChild(li);
+          });
+          wrap.appendChild(list);
+          body.appendChild(wrap);
+        }
+        if (b.action) {
+          const act = document.createElement('div');
+          act.className = 'gc-bench-act';
+          const k = document.createElement('span');
+          k.textContent = '1순위 액션';
+          act.appendChild(k);
+          act.appendChild(benchLine('', b.action));
+          body.appendChild(act);
+        }
+      }
+
       function chatMessageAuthor(m) {
         if (!m) return '';
+        if (m.role === 'bench') return '기준표';
         if (m.role === 'ai') return (GroupChat.ROLES[m.roleId] || GroupChat.ROLES.strategy).name;
         return '나';
       }
@@ -3809,7 +4089,7 @@
         const title = byId('msgActionTitle');
         if (!wrap || !sheet) return;
         chatActionOpenedAt = Date.now();
-        if (title) title.textContent = chatMessageAuthor(m) + '의 말';
+        if (title) title.textContent = m.role === 'bench' ? '브레인톡 기준표' : chatMessageAuthor(m) + '의 말';
         if (quote) quote.textContent = m.text || '(아직 답을 쓰는 중)';
         wrap.classList.remove('gc-hidden');
         wrap.setAttribute('aria-hidden', 'false');
@@ -4056,7 +4336,11 @@
         const stick = chatNearBottom();
         inner.textContent = '';
         if (!chat.messages.length) inner.appendChild(chatEmptyEl());
-        else chat.messages.forEach(m => inner.appendChild(m.role === 'note' ? chatNoteEl(m) : chatBubbleEl(m)));
+        else chat.messages.forEach(m => {
+          if (m.role === 'note') inner.appendChild(chatNoteEl(m));
+          else if (m.role === 'bench') inner.appendChild(chatBenchEl(m));
+          else inner.appendChild(chatBubbleEl(m));
+        });
         renderChatMembers();
         if (startScreenVisible()) updateStartScreen();
         if (stick) requestAnimationFrame(() => chatScrollToBottom(true));
@@ -4149,7 +4433,7 @@
         chat.controller = new AbortController();
         const signal = chat.controller.signal;
         // 이번 차례가 시작되기 전까지의 대화만 프롬프트에 담는다(동시에 쓰는 중인 말은 서로 못 본다).
-        const history = chat.messages.filter(m => !m.pending && m.role !== 'note');
+        const history = chat.messages.filter(m => !m.pending && m.role !== 'note' && m.role !== 'bench');
         const missing = targets
           .filter(member => !chatProviderReady(member.providerId))
           .map(member => GroupChat.ROLES[member.roleId].name + '(' + chatProviderShort(member.providerId) + ')');
@@ -4183,6 +4467,7 @@
         setChatStatus(jobs.length + '명 답변을 ' + (callCount === 1 ? '한 번 호출로' : callCount + '번 호출로') + ' 받는 중...');
         let aborted = false;
         let done = 0;
+        let answered = 0;
         const timeoutError = () => new Error(`응답이 ${Math.round(REPLY_IDLE_MS / 1000)}초 넘게 오지 않아 기다리기를 멈췄습니다. 잠시 뒤 다시 보내 주세요.`);
         const noteProgress = () => {
           if (aborted) return;
@@ -4194,6 +4479,7 @@
           job.msg.pending = false;
           updateChatBubble(job.msg.id, job.msg.text);
           done += 1;
+          if (job.msg.text) answered += 1;
           noteProgress();
           saveChat();
         };
@@ -4293,6 +4579,10 @@
         await Promise.allSettled(groups.map(group => group.mode === 'batch'
           ? callBatch(group)
           : callSingle(jobOf[group.members[0].roleId])));
+        // 기준표 모드: 답이 다 나온 뒤 한 번 더 불러, 말풍선 아래에 판정표 한 장을 붙인다.
+        if (chatBenchOn === true && !aborted && answered > 0) {
+          await runBenchmark(topic, signal);
+        }
         // 어떤 이유로든 끝나지 않은 자리가 남으면 '•••'를 지우고 이유를 남긴다.
         let stuck = false;
         chat.messages.forEach(m => {
@@ -4308,6 +4598,64 @@
         chatScrollToBottom(true);
         if (aborted) showToast('답변을 멈췄습니다.', 'info');
         else if (stuck) showToast('일부 AI가 응답하지 않았습니다. 말풍선 안내를 확인해 주세요.', 'error');
+      }
+
+      // 기준표 한 장을 뽑는다(추가 호출 1회).
+      //   · 판정은 대화를 가장 잘 아는 엔진에 맡긴다(지금 고른 AI가 살아 있으면 그 엔진).
+      //   · 실패·중단해도 대화는 그대로 두고, 그 자리만 안내 줄로 바꾼다.
+      async function runBenchmark(topic, signal) {
+        const active = state.api.activeProvider;
+        const memberProv = (chat.members.find(m => chatProviderReady(m.providerId)) || {}).providerId;
+        const providerId = chatProviderReady(active) ? active : (memberProv || '');
+        if (!providerId) return false;
+        const model = ((chat.members.find(m => m.providerId === providerId && m.model)) || {}).model || '';
+        const material = chat.messages.filter(m => (m.role === 'user' || m.role === 'ai') && !m.pending && String(m.text || '').trim());
+        const msg = { id: chatNextId(), role: 'bench', text: '기준표를 뽑는 중입니다.', at: Date.now(), benchPending: true };
+        chat.messages.push(msg);
+        saveChat();
+        renderChat();
+        chatScrollToBottom(true);
+        setChatStatus('기준표를 뽑는 중...');
+        let watchdog = null;
+        try {
+          const res = await Promise.race([
+            callAIProvider({
+              providerId: providerId,
+              model: model || undefined,
+              systemPrompt: GroupChat.BENCH_SYSTEM,
+              messages: [{ role: 'user', content: GroupChat.buildBenchPrompt({ topic: topic, messages: material }) }],
+              signal: signal,
+              speed: 'fast',
+              maxTokens: GroupChat.BENCH_MAX_TOKENS,
+              onStatus: setChatStatus
+            }),
+            new Promise((_, reject) => {
+              watchdog = setTimeout(() => reject(new Error(`기준표가 ${Math.round(REPLY_IDLE_MS / 1000)}초 안에 오지 않았습니다.`)), REPLY_IDLE_MS + 5000);
+            })
+          ]);
+          const bench = GroupChat.parseBenchmark(res.text);
+          if (!bench) throw new Error('기준표 형식으로 읽지 못했습니다');
+          msg.bench = bench;
+          msg.benchPending = false;
+          msg.text = GroupChat.benchText(bench);
+          return true;
+        } catch (err) {
+          msg.benchPending = false;
+          if (err && err.name === 'AbortError') {
+            msg.role = 'note';
+            msg.text = '(기준표를 멈췄습니다)';
+          } else {
+            msg.role = 'note';
+            msg.noteError = true;
+            msg.text = '기준표를 만들지 못했습니다. ' + String((err && err.message) || '') + ' 대화는 그대로 남아 있으니 [한 바퀴 더]로 다시 시도할 수 있습니다.';
+          }
+          return false;
+        } finally {
+          if (watchdog) clearTimeout(watchdog);
+          saveChat();
+          renderChat();
+          chatScrollToBottom(true);
+        }
       }
 
       // [한 바퀴 더] 앞선 답변을 본 상태로 같은 멤버들이 한 번씩 더 말한다.
@@ -4575,6 +4923,7 @@
 
       function bindChatEvents() {
         on('btnChatSend', 'click', () => sendChat());
+        on('btnBenchMode', 'click', toggleBenchMode);
         // 상단 로고를 누르면 새로고침(시작하기 화면으로 돌아간다).
         on('btnChatReload', 'click', () => { window.location.reload(); });
         on('btnStart', 'click', startFromScreen);
@@ -4693,7 +5042,7 @@
         const inner = byId('chatMessagesInner');
         if (inner) {
           inner.addEventListener('pointerdown', ev => {
-            const bubble = ev.target && ev.target.closest ? ev.target.closest('.gc-bubble') : null;
+            const bubble = ev.target && ev.target.closest ? ev.target.closest('.gc-bubble, .gc-bench') : null;
             if (!bubble) return;
             if (ev.button != null && ev.button !== 0) return;
             const id = bubble.getAttribute('data-msg-id') || '';
@@ -4706,7 +5055,7 @@
               timer: setTimeout(() => {
                 chatLongPress = null;
                 const row = byId('msg-' + id);
-                const b = row ? row.querySelector('.gc-bubble') : bubble;
+                const b = row ? row.querySelector('.gc-bubble, .gc-bench') : bubble;
                 if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
                 openMsgAction(id, b ? b.getBoundingClientRect() : null);
               }, 420)
@@ -4724,7 +5073,7 @@
           ['pointermove', 'pointerup', 'pointercancel', 'pointerleave'].forEach(t => inner.addEventListener(t, cancelLongPress));
           // 데스크톱 우클릭
           inner.addEventListener('contextmenu', ev => {
-            const bubble = ev.target && ev.target.closest ? ev.target.closest('.gc-bubble') : null;
+            const bubble = ev.target && ev.target.closest ? ev.target.closest('.gc-bubble, .gc-bench') : null;
             if (!bubble) return;
             ev.preventDefault();
             clearChatLongPress();
@@ -4754,6 +5103,7 @@
       function initChat() {
         loadChat();
         bindChatEvents();
+        renderBenchMode();
         routeFromHash();
         renderChat();
         renderChatReplyBar();

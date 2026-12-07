@@ -544,6 +544,253 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 5-1. 기준표(판정) 모드
+  //    단톡방 대화가 끝나면 안건의 값어치와 구멍을 한 장으로 찍습니다.
+  //    화면은 parseBenchmark() 결과로 카드를 그리고, 복사는 benchText()를 씁니다.
+  //    - 견적·외주 안건이면 "적정 공수 / 적정 견적"
+  //    - 기획·글·콘텐츠 안건이면 "예상 제작 시간 / 기대 가치·효율"
+  // ---------------------------------------------------------------------------
+  var BENCH_SCORE_MIN = 0;
+  var BENCH_SCORE_MAX = 100;
+  var BENCH_MAX_TOKENS = 1400;   // JSON 한 장(총평+지표2+리스크3+액션)이 잘리지 않을 크기
+  var BENCH_MAX_RISKS = 3;
+
+  var BENCH_KINDS = {
+    quote: { effortLabel: '적정 공수', valueLabel: '적정 견적' },
+    content: { effortLabel: '예상 제작 시간', valueLabel: '기대 가치·효율' }
+  };
+
+  var BENCH_SYSTEM = [
+    '너는 한국어 AI 단톡방 ' + BRAND.name + '의 기준 판정관이다.',
+    '여러 AI가 주고받은 말을 읽고, 그 안건이 얼마짜리이고 어디가 구멍인지를 냉정하게 숫자로 찍어 준다.',
+    '',
+    '[지켜야 할 것]',
+    '- 아첨하지 않는다. 칭찬부터 시작하지 않고, 애매하면 낮은 점수를 준다.',
+    '- 확인하지 않은 회사 이름, 출처, 통계를 만들지 않는다.',
+    '- 공수와 금액은 반드시 범위로 쓴다(예: 3~5일, 150~250만 원). 한 점으로 단정하지 않는다.',
+    '- 한국어로 담백하게 쓴다. 보고서 말투, 번역투, "~하는 것이 중요합니다" 같은 문장을 쓰지 않는다.',
+    '- 긴 하이픈, 마크다운 기호(**, ##, ```), 이모지를 쓰지 않는다.',
+    '- 아래 형식의 JSON 하나만 쓴다. 설명, 인사, 코드블록 표시를 붙이지 않는다.',
+    '',
+    '[출력 형식]',
+    '{"score":72,"verdict":"한 줄 총평","kind":"quote","effort_label":"적정 공수","effort_value":"개발 3~5일","value_label":"적정 견적","value_value":"150~250만 원","risks":["리스크 1","리스크 2","리스크 3"],"action":"지금 당장 고칠 것 1개"}',
+    '',
+    '[값 규칙]',
+    '- score: 0에서 100 사이 정수. 지금 이 안건을 그대로 밀어도 되는지의 점수다. 60 아래는 다시 짜야 한다는 뜻이다.',
+    '- verdict: 40자 안의 한 줄. 점수를 준 이유를 담백하게 쓴다.',
+    '- kind: 외주, 개발, 제작처럼 돈을 주고 맡기는 안건이면 "quote". 기획, 글, 콘텐츠, 전략처럼 값어치를 보는 안건이면 "content".',
+    '- kind가 quote면 effort_label은 "적정 공수", value_label은 "적정 견적"으로 쓴다.',
+    '- kind가 content면 effort_label은 "예상 제작 시간", value_label은 "기대 가치·효율"으로 쓴다.',
+    '- effort_value와 value_value는 20자 안으로 짧게 쓴다.',
+    '- risks: 정확히 3개, 각 30자 안. 돈이 새는 곳, 일정이 밀리는 곳, 그대로 내보냈을 때 생길 일을 하나씩 쓴다.',
+    '- action: 1개, 40자 안. 오늘 바로 할 수 있는 것으로 쓴다.'
+  ].join('\n');
+
+  // 판정에 넘길 재료. 대화 전문과 이번 차례 답변을 함께 넣습니다.
+  function buildBenchPrompt(opts) {
+    var o = opts || {};
+    var topic = String(o.topic || '').trim();
+    var transcript = transcriptText(o.messages || [], { maxChars: o.maxChars || 9000, perLine: 900 });
+    var parts = [];
+    if (topic) parts.push('[사용자가 올린 문제]\n' + clip(topic, 3000));
+    if (transcript) parts.push('[방에서 오간 말]\n' + transcript);
+    parts.push('[지금 할 일]\n' +
+      '위 안건을 기준표로 찍는다. AI들이 서로 다른 말을 했으면, 점수와 리스크에 그 차이가 드러나게 쓴다. ' +
+      '말에 없던 회사 이름이나 통계는 만들지 않고, 공수와 금액은 범위로만 쓴다. ' +
+      '답은 [출력 형식]의 JSON 하나로만 쓰고, 설명이나 머리말은 붙이지 않는다.');
+    return parts.join('\n\n');
+  }
+
+  // 카드에 쓰는 짧은 글자로 다듬습니다(한 줄, 마크다운·긴 하이픈 제거).
+  function benchClean(value, max) {
+    var t = String(value == null ? '' : value);
+    t = t.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+    t = t.replace(/^["'“”‘’]+/, '').replace(/["'“”‘’]+$/, '').trim();
+    t = t.replace(/^[\-*\u2022#>]+\s*/, '').replace(/^\d+[\.\)]\s*/, '').trim();
+    t = tidy(t);
+    t = t.replace(/\s+/g, ' ').trim();
+    if (max && t.length > max) t = t.slice(0, max).trim() + '…';
+    return t;
+  }
+
+  function benchScore(value) {
+    if (value == null || value === '') return null;
+    var m = String(value).match(/(-?\d{1,3})/);
+    if (!m) return null;
+    var n = Math.round(Number(m[1]));
+    if (!isFinite(n)) return null;
+    if (n < BENCH_SCORE_MIN) n = BENCH_SCORE_MIN;
+    if (n > BENCH_SCORE_MAX) n = BENCH_SCORE_MAX;
+    return n;
+  }
+
+  // {label, value} 짝({"effort":{"label":..,"value":..}} 또는 "effort_value":"..")을 읽습니다.
+  function readBenchPair(obj, objKeys, valueKeys, labelKeys, fallbackLabel) {
+    var src = obj || {};
+    var label = '';
+    var value = '';
+    for (var i = 0; i < objKeys.length; i++) {
+      var v = src[objKeys[i]];
+      if (v == null) continue;
+      if (typeof v === 'object') {
+        label = String(v.label || v.name || v.key || '').trim();
+        value = String(v.value || v.text || v.amount || v.estimate || '').trim();
+        if (value) break;
+      } else if (typeof v === 'string' && v.trim() && !value) {
+        value = v.trim();
+      } else if (typeof v === 'number' && !value) {
+        value = String(v);
+      }
+    }
+    if (!value) {
+      for (var j = 0; j < valueKeys.length; j++) {
+        var s = src[valueKeys[j]];
+        if (s != null && typeof s !== 'object' && String(s).trim()) { value = String(s).trim(); break; }
+      }
+    }
+    if (!label) {
+      for (var k = 0; k < labelKeys.length; k++) {
+        var l = src[labelKeys[k]];
+        if (l != null && typeof l !== 'object' && String(l).trim()) { label = String(l).trim(); break; }
+      }
+    }
+    return { label: benchClean(label, 20) || fallbackLabel, value: benchClean(value, 40) };
+  }
+
+  function benchRisks(value) {
+    if (value == null) return [];
+    var list;
+    if (Array.isArray(value)) list = value;
+    else if (typeof value === 'object') list = Object.keys(value).map(function (k) { return value[k]; });
+    else list = String(value).split(/\n|;/);
+    var out = [];
+    list.forEach(function (x) {
+      var raw = (x && typeof x === 'object') ? (x.text || x.risk || x.value || x.title || '') : x;
+      var t = benchClean(raw, 60);
+      if (!t || out.indexOf(t) !== -1) return;
+      out.push(t);
+    });
+    return out.slice(0, BENCH_MAX_RISKS);
+  }
+
+  function benchValueFrom(obj, keys) {
+    for (var i = 0; i < keys.length; i++) {
+      var v = obj[keys[i]];
+      if (v == null) continue;
+      if (typeof v === 'object') {
+        var inner = v.text || v.value || v.line; 
+        if (inner != null && String(inner).trim()) return String(inner);
+        continue;
+      }
+      if (String(v).trim()) return String(v);
+    }
+    return '';
+  }
+
+  function benchKindOf(src) {
+    var raw = String((src && (src.kind || src.type || src.mode)) || '').toLowerCase();
+    if (/content|기획|콘텐츠|글|카피|전략|제작시간/.test(raw)) return 'content';
+    return 'quote';
+  }
+
+  // 모델이 JSON을 안 지키고 문장으로 답했을 때, 점수·총평·액션만이라도 건져 냅니다.
+  function salvageBenchmark(text) {
+    var t = stripCodeFence(text);
+    var score = null;
+    var m = t.match(/(?:종합\s*점수|점수|score)\s*[:：]?\s*(\d{1,3})/i) || t.match(/(\d{1,3})\s*(?:점|\/\s*100)/);
+    if (m) score = benchScore(m[1]);
+    var verdict = '';
+    var action = '';
+    var risks = [];
+    t.split(/\r?\n/).forEach(function (line) {
+      var s = String(line).trim();
+      if (!s) return;
+      var v = s.match(/^(?:총평|한 줄 총평|verdict)\s*[:：]\s*(.+)$/i);
+      if (v && !verdict) verdict = benchClean(v[1], 70);
+      var a = s.match(/^(?:1순위\s*액션|액션|action)\s*[:：]\s*(.+)$/i);
+      if (a && !action) action = benchClean(a[1], 60);
+      if (/^(?:\d+[\.\)]|[-*\u2022])\s+/.test(s) && risks.length < BENCH_MAX_RISKS) {
+        var item = benchClean(s, 60);
+        if (item) risks.push(item);
+      }
+    });
+    return { score: score, verdict: verdict, risks: risks, action: action, kind: 'quote' };
+  }
+
+  // 기준표 응답 → 카드·복사에 쓸 값.
+  // { score, verdict, kind, effortLabel, effortValue, valueLabel, valueValue, risks, action, format }
+  function parseBenchmark(raw) {
+    var text = String(raw == null ? '' : raw);
+    var data = extractJsonBlob(text);
+    var src = null;
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      src = (data.benchmark && typeof data.benchmark === 'object') ? data.benchmark
+        : (data.card && typeof data.card === 'object') ? data.card
+        : (data.result && typeof data.result === 'object') ? data.result
+        : data;
+    }
+    var salvaged = src ? null : salvageBenchmark(text);
+    var base = src || salvaged || {};
+    var kind = benchKindOf(base);
+    var labels = BENCH_KINDS[kind] || BENCH_KINDS.quote;
+    var score = benchScore(base.score != null ? base.score
+      : (base.total != null ? base.total : (base['점수'] != null ? base['점수'] : null)));
+    var verdict = benchClean(benchValueFrom(base, ['verdict', 'summary', '한 줄 총평', '총평', 'comment', 'line']), 70);
+    var effort = readBenchPair(base, ['effort', 'work', '공수'], ['effort_value', 'effortValue', 'estimate_effort', 'man_days'], ['effort_label', 'effortLabel'], labels.effortLabel);
+    var price = readBenchPair(base, ['price', 'estimate', 'quote', '견적'], ['value_value', 'valueValue', 'price_value', 'priceValue', 'amount'], ['value_label', 'valueLabel', 'price_label', 'priceLabel'], labels.valueLabel);
+    var risks = benchRisks(base.risks != null ? base.risks : (base.risk != null ? base.risk : base['리스크']));
+    var action = benchClean(benchValueFrom(base, ['action', 'first_action', 'next', '1순위 액션', '액션']), 60);
+    if (score == null && !verdict && !risks.length && !action && !effort.value && !price.value) return null;
+    return {
+      score: score,
+      verdict: verdict,
+      kind: kind,
+      effortLabel: effort.label,
+      effortValue: effort.value,
+      valueLabel: price.label,
+      valueValue: price.value,
+      risks: risks,
+      action: action,
+      format: src ? 'json' : 'text'
+    };
+  }
+
+  // 점수대별 한마디. 카드 오른쪽 배지에 씁니다.
+  function benchGrade(score) {
+    var s = Number(score);
+    if (score == null || !isFinite(s)) return { label: '', tone: 'none' };
+    if (s >= 85) return { label: '탄탄함', tone: 'good' };
+    if (s >= 70) return { label: '쓸 만함', tone: 'ok' };
+    if (s >= 50) return { label: '보완 필요', tone: 'warn' };
+    return { label: '다시 짜야 함', tone: 'bad' };
+  }
+
+  // 말풍선 메뉴의 전체 복사에 들어갈 정리본(마크다운 없이).
+  function benchText(bench) {
+    var b = bench || {};
+    var kind = BENCH_KINDS[b.kind] ? b.kind : 'quote';
+    var labels = BENCH_KINDS[kind];
+    var lines = ['📊 ' + BRAND.name + ' 기준표'];
+    if (b.score != null && isFinite(Number(b.score))) lines.push('종합 점수 ' + Math.round(Number(b.score)) + '점 / 100');
+    if (b.verdict) lines.push('총평: ' + b.verdict);
+    var eLabel = b.effortLabel || labels.effortLabel;
+    var vLabel = b.valueLabel || labels.valueLabel;
+    if (b.effortValue) lines.push(eLabel + ': ' + b.effortValue);
+    if (b.valueValue) lines.push(vLabel + ': ' + b.valueValue);
+    var risks = Array.isArray(b.risks) ? b.risks : [];
+    if (risks.length) {
+      lines.push('');
+      lines.push('치명적 리스크 ' + risks.length + '가지');
+      risks.forEach(function (r, i) { lines.push((i + 1) + '. ' + r); });
+    }
+    if (b.action) {
+      lines.push('');
+      lines.push('1순위 액션: ' + b.action);
+    }
+    return tidy(lines.join('\n'));
+  }
+
+  // ---------------------------------------------------------------------------
   // 6. 멘션 (@전략, @리스크, @전체)
   // ---------------------------------------------------------------------------
   function aliasList(role) {
@@ -668,6 +915,13 @@
     buildMemberSystemPrompt: buildMemberSystemPrompt,
     buildRoundPrompt: buildRoundPrompt,
     buildFinalPrompt: buildFinalPrompt,
+    BENCH_SYSTEM: BENCH_SYSTEM,
+    BENCH_MAX_TOKENS: BENCH_MAX_TOKENS,
+    BENCH_KINDS: BENCH_KINDS,
+    buildBenchPrompt: buildBenchPrompt,
+    parseBenchmark: parseBenchmark,
+    benchGrade: benchGrade,
+    benchText: benchText,
     buildReplyLine: buildReplyLine,
     normalizeReply: normalizeReply,
     replyAuthorName: replyAuthorName,
