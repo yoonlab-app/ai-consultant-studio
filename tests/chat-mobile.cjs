@@ -58,11 +58,27 @@ async function main() {
     risk: '핵심은 예산입니다. 300만원부터 정하고 나머지를 나누세요.',
     editor: '핵심은 예산입니다. 문장을 짧게 다듬어 예산부터 앞에 놓았습니다.'
   };
+  // 기준표 모드 응답(JSON 한 장). 카드 렌더링·복사 검증에 쓴다.
+  const BENCH_JSON = {
+    score: 72,
+    verdict: '값은 맞지만 일정이 낙관적입니다',
+    kind: 'quote',
+    effort_label: '적정 공수',
+    effort_value: '개발 3~5일',
+    value_label: '적정 견적',
+    value_value: '150~250만 원',
+    risks: ['번역·검수 공수가 견적에 없습니다', '출시일이 QA 기간을 빼고 잡혔습니다', '유지보수 조건이 비어 있습니다'],
+    action: '견적서에 검수 2일과 유지보수 범위를 넣으세요'
+  };
   await context.route('https://api.openai.com/**', async route => {
     const body = JSON.parse(route.request().postData() || '{}');
     calls.openai.push(body);
     await new Promise(r => setTimeout(r, aiDelay)); // 4명이 동시에 뜨는지 재려고 일부러 늦춘다
     const sys = String((body.messages && body.messages[0] && body.messages[0].content) || '');
+    if (sys.includes('기준 판정관')) {
+      await route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse(JSON.stringify(BENCH_JSON)) });
+      return;
+    }
     if (sys.includes('"replies"')) {
       const roles = Object.keys(BATCH_TEXTS).filter(id => sys.includes('"' + id + '"'));
       const answer = JSON.stringify({ replies: roles.map(id => ({ role: id, text: BATCH_TEXTS[id] })) });
@@ -579,6 +595,114 @@ async function main() {
   const hintDisplay = await page.evaluate(() => getComputedStyle(document.querySelector('.gc-hint')).display);
   assert.equal(hintDisplay, 'none');
   ok('모바일 입력창이 한 줄로 정렬된다', inputInfo.textW + 'px / ' + inputInfo.avail + 'px, 높이 ' + inputInfo.height);
+
+  // 7-1) 기준표 모드: 토글을 켜면 판정표 카드가 뜨고, 길게 누르기···· 메뉴로 복사된다
+  await page.click('#btnBenchMode');
+  await page.waitForTimeout(150);
+  const benchOn = await page.evaluate(() => ({
+    pressed: document.getElementById('btnBenchMode').getAttribute('aria-pressed'),
+    on: document.getElementById('btnBenchMode').classList.contains('is-on'),
+    hint: document.getElementById('benchModeHint').textContent.trim(),
+    label: document.getElementById('btnBenchMode').textContent.replace(/\s+/g, '').trim(),
+    stored: localStorage.getItem('ai_group_chat_bench_v1')
+  }));
+  assert.equal(benchOn.pressed, 'true', '기준표 토글이 안 켜졌습니다');
+  assert.equal(benchOn.on, true);
+  assert.match(benchOn.label, /📊기준표/);
+  assert.match(benchOn.hint, /켜짐/);
+  assert.equal(benchOn.stored, 'true');
+
+  const cardsBefore = await page.$$eval('.gc-bench', els => els.length);
+  await page.fill('#chatInput', '랜딩페이지 외주 300만원 견적, 이대로 가도 되나?');
+  await page.click('#btnChatSend');
+  await page.waitForSelector('.gc-bench', { timeout: 20000 });
+  await page.waitForFunction(() => !document.querySelector('.gc-bench-pending'), null, { timeout: 20000 });
+  await page.waitForTimeout(400);
+  const card = await page.evaluate(() => {
+    const c = document.querySelector('.gc-bench');
+    const txt = s => { const e = c.querySelector(s); return e ? e.textContent.trim() : ''; };
+    return {
+      count: document.querySelectorAll('.gc-bench').length,
+      title: txt('.gc-bench-title'),
+      score: txt('.gc-bench-score'),
+      grade: txt('.gc-bench-grade'),
+      verdict: txt('.gc-bench-verdict'),
+      metrics: Array.from(c.querySelectorAll('.gc-bench-metric')).map(e => e.textContent.trim()),
+      risks: Array.from(c.querySelectorAll('.gc-bench-risks li')).map(e => e.textContent.replace(/^\d/, '').trim()),
+      action: txt('.gc-bench-act p'),
+      bar: (c.querySelector('.gc-bench-bar i') || {}).style ? c.querySelector('.gc-bench-bar i').style.width : '',
+      width: Math.round(c.getBoundingClientRect().width),
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      dots: document.querySelectorAll('.gc-dots').length,
+      lastChild: document.getElementById('chatMessagesInner').lastElementChild.id
+    };
+  });
+  assert.equal(card.count, cardsBefore + 1, '기준표 카드가 안 붙었습니다');
+  assert.equal(card.title, '📊 브레인톡 기준표');
+  assert.match(card.score, /72\s*\/\s*100/);
+  assert.equal(card.grade, '쓸 만함');
+  assert.match(card.verdict, /일정이 낙관적/);
+  assert.deepEqual(card.metrics, ['적정 공수개발 3~5일', '적정 견적150~250만 원']);
+  assert.equal(card.risks.length, 3, JSON.stringify(card.risks));
+  assert.match(card.risks[0], /번역·검수 공수가 견적에 없습니다/);
+  assert.match(card.action, /검수 2일과 유지보수 범위/);
+  assert.equal(card.bar, '72%');
+  assert.ok(card.width > 300, '카드 폭 ' + card.width);
+  assert.ok(card.overflow <= 0, '가로 넘침 ' + card.overflow + 'px');
+  assert.equal(card.dots, 0, '카드에 •••가 남았습니다');
+  assert.equal(card.lastChild.startsWith('msg-'), true);
+
+  // 카드 ··· 버튼 → 전체 복사(마크다운 없는 정리본)
+  await page.click('.gc-bench-more');
+  await page.waitForTimeout(200);
+  const cardSheet = await page.evaluate(() => ({
+    open: !document.getElementById('msgAction').classList.contains('gc-hidden'),
+    title: document.getElementById('msgActionTitle').textContent.trim()
+  }));
+  assert.equal(cardSheet.open, true, '카드 메뉴가 안 열렸습니다');
+  assert.equal(cardSheet.title, '브레인톡 기준표');
+  await page.click('#btnMsgCopyAll');
+  await page.waitForTimeout(250);
+  const cardClip = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(cardClip, /📊 브레인톡 기준표/);
+  assert.match(cardClip, /종합 점수 72점 \/ 100/);
+  assert.match(cardClip, /치명적 리스크 3가지/);
+  assert.match(cardClip, /1순위 액션: /);
+  assert.equal(/\*\*|##|[\u2014\u2013]/.test(cardClip), false, '복사본에 마크다운·긴 하이픈이 남았습니다');
+
+  // 카드를 길게 눌러도 같은 메뉴가 열린다
+  await page.locator('.gc-bench').first().scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  const cardBox = await page.locator('.gc-bench').first().boundingBox();
+  await page.mouse.move(cardBox.x + 50, cardBox.y + 70);
+  await page.mouse.down();
+  await page.waitForTimeout(560);
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  assert.equal(await page.evaluate(() => !document.getElementById('msgAction').classList.contains('gc-hidden')), true, '카드 길게 누르기가 안 먹습니다');
+  await page.click('#btnMsgActionClose');
+
+  if (SHOT_DIR) {
+    fs.mkdirSync(SHOT_DIR, { recursive: true });
+    await page.evaluate(() => { const b = document.getElementById('chatMessages'); b.scrollTop = b.scrollHeight; });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(SHOT_DIR, 'braintalk-benchmark-mobile.png') });
+  }
+  ok('기준표 토글을 켜면 판정표 카드가 뜨고 복사·길게 누르기가 된다', '카드 ' + card.count + '장, 폭 ' + card.width + 'px');
+
+  // 7-2) 토글을 끄면 기존 단톡방처럼 카드 없이 답한다
+  await page.click('#btnBenchMode');
+  await page.waitForTimeout(150);
+  assert.equal(await page.getAttribute('#btnBenchMode', 'aria-pressed'), 'false');
+  const beforeOff = await page.$$eval('.gc-bench', els => els.length);
+  await page.fill('#chatInput', '기준표 없이 그냥 답해 줘');
+  await page.click('#btnChatSend');
+  await page.waitForFunction(() => !document.querySelector('#btnChatStop:not(.gc-hidden)'), null, { timeout: 15000 });
+  await page.waitForTimeout(300);
+  const afterOff = await page.$$eval('.gc-bench', els => els.length);
+  assert.equal(afterOff, beforeOff, '모드를 껐는데 카드가 더 생겼습니다');
+  assert.equal((await page.textContent('#benchModeHint')).trim().includes('켜짐'), false);
+  ok('기준표 모드를 끄면 카드 없이 기존 단톡방 그대로 답한다');
 
   // 8) 모델이 없어 404가 나도 •••로 남지 않고 이유를 보여 준다
   await context.route('https://generativelanguage.googleapis.com/**', async route => {

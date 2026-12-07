@@ -329,3 +329,133 @@ test('역할 이름으로 시작하는 다른 낱말은 멘션으로 잡지 않�
   assert.deepEqual(G.parseMentions('@전략팀장님 의견 줘', members).roleIds, ['strategy']);
   assert.deepEqual(G.parseMentions('@리스크는 어떻게 봐?', members).roleIds, ['risk']);
 });
+
+// ===== 기준표(판정) 모드 =====
+
+const benchJson = {
+  score: 72,
+  verdict: '값은 맞지만 일정이 낙관적입니다',
+  kind: 'quote',
+  effort_label: '적정 공수',
+  effort_value: '개발 3~5일',
+  value_label: '적정 견적',
+  value_value: '150~250만 원',
+  risks: ['번역·검수 공수가 견적에 없습니다', '출시일이 QA 기간을 빼고 잡혔습니다', '유지보수 조건이 비어 있습니다'],
+  action: '견적서에 검수 2일과 유지보수 범위를 넣으세요'
+};
+
+test('기준표 프롬프트는 점수·공수·견적·리스크·액션을 JSON 하나로 요구한다', () => {
+  const sys = G.BENCH_SYSTEM;
+  assert.match(sys, /기준 판정관/);
+  assert.match(sys, /"score"/);
+  assert.match(sys, /"effort_value"/);
+  assert.match(sys, /"value_value"/);
+  assert.match(sys, /"risks"/);
+  assert.match(sys, /"action"/);
+  assert.match(sys, /정확히 3개/);
+  // 냉정하게, 범위로 쓰라고 못 박는다.
+  assert.match(sys, /아첨하지 않는다/);
+  assert.match(sys, /범위/);
+  // UI·프롬프트에 긴 하이픈을 넣지 않는다.
+  assert.equal(/[\u2014\u2013]/.test(sys), false);
+  assert.ok(G.BENCH_MAX_TOKENS >= 1000);
+});
+
+test('기준표 요청문에는 사용자 문제와 지금까지 오간 말이 함께 들어간다', () => {
+  const out = G.buildBenchPrompt({
+    topic: '랜딩페이지 외주 300만원 견적',
+    messages: [
+      { role: 'user', text: '견적 봐줘' },
+      { role: 'ai', roleId: 'risk', text: '검수 공수가 빠졌습니다.' }
+    ]
+  });
+  assert.match(out, /\[사용자가 올린 문제\]/);
+  assert.match(out, /랜딩페이지 외주 300만원 견적/);
+  assert.match(out, /\[방에서 오간 말\]/);
+  assert.match(out, /리스크 검토: 검수 공수가 빠졌습니다/);
+  assert.match(out, /\[지금 할 일\]/);
+});
+
+test('기준표 JSON을 그대로 읽어 카드 값으로 바꾼다', () => {
+  const out = G.parseBenchmark('```json\n' + JSON.stringify(benchJson) + '\n```');
+  assert.equal(out.score, 72);
+  assert.equal(out.verdict, '값은 맞지만 일정이 낙관적입니다');
+  assert.equal(out.kind, 'quote');
+  assert.equal(out.effortLabel, '적정 공수');
+  assert.equal(out.effortValue, '개발 3~5일');
+  assert.equal(out.valueLabel, '적정 견적');
+  assert.equal(out.valueValue, '150~250만 원');
+  assert.equal(out.risks.length, 3);
+  assert.equal(out.action, '견적서에 검수 2일과 유지보수 범위를 넣으세요');
+  assert.equal(out.format, 'json');
+});
+
+test('기획·콘텐츠 안건이면 제작 시간과 기대 가치로 자동으로 바뀐다', () => {
+  const out = G.parseBenchmark(JSON.stringify({
+    score: 55, verdict: '근거가 없다', kind: 'content',
+    effort_value: '2~3일', value_value: '조회 1만~3만',
+    risks: ['타깃이 넓다', '제목이 약하다', '자료가 없다'], action: '타깃을 한 줄로 좁혀라'
+  }));
+  assert.equal(out.kind, 'content');
+  assert.equal(out.effortLabel, '예상 제작 시간');
+  assert.equal(out.valueLabel, '기대 가치·효율');
+  const text = G.benchText(out);
+  assert.match(text, /예상 제작 시간: 2~3일/);
+  assert.match(text, /기대 가치·효율: 조회 1만~3만/);
+});
+
+test('기준표 응답이 흔들려도 점수·라벨을 최대한 건져 낸다', () => {
+  // 점수가 문자열이거나 범위를 벗어난 경우
+  assert.equal(G.parseBenchmark(JSON.stringify({ score: '78점', verdict: '괜찮습니다' })).score, 78);
+  assert.equal(G.parseBenchmark(JSON.stringify({ score: 140, verdict: '괜찮습니다' })).score, 100);
+  assert.equal(G.parseBenchmark(JSON.stringify({ score: -5, verdict: '괜찮습니다' })).score, 0);
+  // 중첩·별칭 키
+  const nested = G.parseBenchmark(JSON.stringify({ benchmark: { total: 64, summary: '일정이 위험합니다' } }));
+  assert.equal(nested.score, 64);
+  assert.equal(nested.verdict, '일정이 위험합니다');
+  // {label, value} 짝으로 온 경우
+  const pair = G.parseBenchmark(JSON.stringify({
+    score: 70, effort: { label: '적정 공수', value: '3~5일' }, price: { label: '적정 견적', value: '150~250만 원' }
+  }));
+  assert.equal(pair.effortValue, '3~5일');
+  assert.equal(pair.valueValue, '150~250만 원');
+  // 긴 하이픈·마크다운은 카드에 남기지 않는다
+  const dirty = G.parseBenchmark(JSON.stringify({ score: 60, verdict: '**일정이** 위험 — 검수 필요' }));
+  assert.equal(/[\u2014\u2013*]/.test(dirty.verdict), false, dirty.verdict);
+});
+
+test('기준표 응답이 JSON이 아니어도 문장에서 점수·총평·액션을 건진다', () => {
+  const out = G.parseBenchmark('종합 점수: 41점\n총평: 근거가 없습니다\n1. 예산 근거 없음\n2. 검수 공수 누락\n1순위 액션: 범위표부터 쓰세요');
+  assert.equal(out.format, 'text');
+  assert.equal(out.score, 41);
+  assert.equal(out.verdict, '근거가 없습니다');
+  assert.equal(out.risks.length, 2);
+  assert.equal(out.action, '범위표부터 쓰세요');
+});
+
+test('기준표라고 볼 수 없는 응답은 null로 돌려 안내 줄로 대신한다', () => {
+  assert.equal(G.parseBenchmark('그냥 좋은 기획 같습니다.'), null);
+  assert.equal(G.parseBenchmark(''), null);
+  assert.equal(G.parseBenchmark(null), null);
+});
+
+test('기준표 복사본은 마크다운 없이 점수·지표·리스크·액션을 담는다', () => {
+  const text = G.benchText(G.parseBenchmark(JSON.stringify(benchJson)));
+  assert.match(text, /^📊 브레인톡 기준표/);
+  assert.match(text, /종합 점수 72점 \/ 100/);
+  assert.match(text, /총평: 값은 맞지만 일정이 낙관적입니다/);
+  assert.match(text, /적정 공수: 개발 3~5일/);
+  assert.match(text, /적정 견적: 150~250만 원/);
+  assert.match(text, /치명적 리스크 3가지/);
+  assert.match(text, /1\. 번역·검수 공수가 견적에 없습니다/);
+  assert.match(text, /1순위 액션: /);
+  assert.equal(/[\u2014\u2013]|\*\*/.test(text), false);
+});
+
+test('점수대에 따라 카드 배지가 달라진다', () => {
+  assert.equal(G.benchGrade(92).label, '탄탄함');
+  assert.equal(G.benchGrade(72).label, '쓸 만함');
+  assert.equal(G.benchGrade(55).label, '보완 필요');
+  assert.equal(G.benchGrade(31).label, '다시 짜야 함');
+  assert.equal(G.benchGrade(null).label, '');
+});
